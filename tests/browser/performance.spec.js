@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { addFiles } from "./helpers.js";
 
 // AS-09 budgets: a 50,000-row table must import, apply, draw, search and save without freezing the page.
 // Budgets are generous on purpose (CI machines vary).
@@ -16,24 +17,23 @@ test(`a ${ROWS.toLocaleString("en")}-row table stays within its budgets`, async 
   test.setTimeout(120000);
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
-  await page.locator("#studio-open").click();
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   const times = {};
   let start = Date.now();
-  await page.locator("#studio-file").setInputFiles({ name: "large.csv", mimeType: "text/csv", buffer: table(ROWS) });
-  await expect(page.locator(".source-row").filter({ hasText: "large" })).toContainText("50,000 map records", { timeout: 30000 });
+  await addFiles(page, { name: "large.csv", mimeType: "text/csv", buffer: table(ROWS) });
+  await expect(page.locator(".record-source").filter({ hasText: "large" })).toContainText("50,000 on the map", { timeout: 30000 });
   times.addToDraft = Date.now() - start;
 
   start = Date.now();
   await page.locator("#apply-studio").click();
-  await page.locator("#active-source").selectOption({ label: "large" });
-  await expect(page.locator("#count")).toHaveText("50,000 / 50,000", { timeout: 30000 });
+  await expect(page.locator("#count")).toHaveText("51,791 / 51,791", { timeout: 30000 });
   times.apply = Date.now() - start;
 
-  await page.keyboard.press("Escape");
   start = Date.now();
   await page.locator("#search").fill("cafe");
-  await expect(page.locator("#count")).toHaveText("16,667 / 50,000", { timeout: 30000 });
+  // One search runs across every source; the rail sample has no cafés.
+  await expect(page.locator("#count")).toHaveText("16,667 / 51,791", { timeout: 30000 });
+  await expect(page.locator("#search-results .result")).toHaveCount(3);
   times.search = Date.now() - start;
 
   console.log("AS-09 50k budgets (ms):", JSON.stringify(times));

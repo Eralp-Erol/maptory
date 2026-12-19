@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { mapMenu, openSource } from "./helpers.js";
 import { readFile } from "node:fs/promises";
 
 const file = (name, text) => ({
@@ -7,6 +8,11 @@ const file = (name, text) => ({
   buffer: Buffer.from(text),
 });
 const input = page => page.locator("#studio-file");
+// Saved places are merged or replaced by choosing the target in Add data before choosing the file.
+const openAdd = async page => {
+  if (!(await page.locator("#add-data-panel").isVisible())) await page.locator("#add-data").click();
+};
+const reviews = page => page.locator("#studio-records > section");
 const section = (page, name) => page.locator("#studio-records > section").filter({
   has: page.getByRole("heading", { name, exact: true }),
 });
@@ -15,8 +21,8 @@ const counts = (page, name) => section(page, name).locator(".import-review-count
 test.beforeEach(async ({ page }) => {
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
-  await page.locator("#studio-open").click();
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
+  await openAdd(page);
 });
 
 test("reviews arbitrary JSON columns and retains raw rows and numeric zero on export", async ({ page }) => {
@@ -46,10 +52,10 @@ test("reviews arbitrary JSON columns and retains raw rows and numeric zero on ex
   await expect(form.locator("li").first()).toContainText("Comma");
   await expect(form.locator("li").last()).toContainText("Out of range");
   await page.locator("#apply-studio").click();
-  await page.locator("#active-source").selectOption({ label: "Survey" });
-  await expect(page.locator("#count")).toHaveText("1 / 1");
+  await expect(page.locator(".source-name").first()).toHaveText("Survey");
+  await expect(page.locator("#count")).toHaveText("1,792 / 1,792");
   const pending = page.waitForEvent("download");
-  await page.locator("#export").click();
+  await mapMenu(page, "Export map file");
   const saved = JSON.parse(await readFile(await (await pending).path(), "utf8"));
   const survey = saved.sources.find(item => item.dataset.title === "Survey").dataset;
   expect(Object.values(survey.records.rows)).toEqual(rows);
@@ -70,12 +76,13 @@ test("avoids guessing competing CSV headers and rejects an invalid batch without
     file("Broken.csv", 'name,lat,lon\nUn"quoted,2,3'),
   ]);
   await expect(page.locator("#studio-status")).toContainText("Broken.csv");
-  await expect(page.locator("#source-count")).toHaveText("2 sources");
+  // The failed batch adds nothing: the review still holds only the first file.
+  await expect(reviews(page)).toHaveCount(1);
   await expect(counts(page, "Columns")).toHaveText("1 on the map · 1 missing location · 0 invalid coordinates");
-  await page.locator("#studio").getByRole("button", { name: "Close", exact: true }).click();
-  await expect(page.locator("#active-source")).toBeHidden();
-  await page.locator("#studio-open").click();
-  await expect(page.locator("#source-count")).toHaveText("1 source");
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator("#studio-x").click();
+  await expect(page.locator("#studio")).toBeHidden();
+  await expect(page.locator(".source-name")).toHaveText(["Sample rail systems"]);
 });
 
 test("previews saved-list merge, reports conflicts, and supports explicit replacement and a separate copy", async ({ page }) => {
@@ -84,41 +91,46 @@ test("previews saved-list merge, reports conflicts, and supports explicit replac
   const later = file("Later.csv", "Title,Note,URL,lat,lon\nShared,new note,https://www.google.com/maps/place/X/data=!1s0x01:0x02,41,28\nUnknown,keep,https://www.google.com/maps?cid=5,,");
   const mode = page.locator("#saved-lists-mode");
   const studio = page.locator("#studio");
-  const open = () => page.locator("#studio-open").click();
+  const open = () => openAdd(page);
   const apply = () => page.locator("#apply-studio").click();
   await input(page).setInputFiles(first);
   await expect(counts(page, title)).toHaveText("1 on the map · 0 locations unknown · 0 location conflicts");
   await apply();
   await open();
-  await mode.selectOption({ label: "Merge · 2. First" });
+  await mode.selectOption({ label: "Merge · 1. First" });
   await input(page).setInputFiles(later);
   await expect(counts(page, title)).toHaveText("0 on the map · 1 location unknown · 1 location conflict");
-  await expect(page.locator("#source-count")).toHaveText("2 sources");
+  await expect(reviews(page)).toHaveCount(1);
+  await expect(page.locator("#apply-studio")).toHaveText("Apply");
   await apply();
   await open();
-  await mode.selectOption({ label: "Merge · 2. First, Later" });
+  await mode.selectOption({ label: "Merge · 1. First, Later" });
   await input(page).setInputFiles(later);
   await expect(counts(page, title)).toHaveText("0 on the map · 1 location unknown · 1 location conflict");
   await apply();
   const pending = page.waitForEvent("download");
-  await page.locator("#export").click();
+  await mapMenu(page, "Export map file");
   const exported = JSON.parse(await readFile(await (await pending).path(), "utf8"));
   const places = exported.sources[1].dataset.records.rows;
   expect(places["feature:1:2"].entries.map(entry => entry.row.Note)).toEqual(["old note", "new note"]);
   await open();
-  await mode.selectOption({ label: "Replace · 2. First, Later" });
+  await mode.selectOption({ label: "Replace · 1. First, Later" });
   await input(page).setInputFiles(later);
   await expect(counts(page, title)).toHaveText("1 on the map · 1 location unknown · 0 location conflicts");
-  await expect(page.locator("#studio-layers > section").filter({
-    has: page.getByRole("heading", { name: title, exact: true }),
-  }).locator(".studio-layer-name").filter({ hasText: /^First$/ })).toHaveCount(0);
   await apply();
+  await openSource(page, title);
+  await expect(page.locator(".layer-open").filter({ hasText: /^First$/ })).toHaveCount(0);
   await page.locator("#undo-studio").click();
+  await openSource(page, title);
+  await expect(page.locator(".layer-open").filter({ hasText: /^First$/ })).toHaveCount(1);
   await open();
-  await expect(counts(page, title)).toHaveText("0 on the map · 1 location unknown · 1 location conflict");
   await expect(mode).toHaveValue('["new"]');
   await input(page).setInputFiles(later);
-  await expect(page.locator("#source-count")).toHaveText("3 sources");
-  await studio.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(page.locator("#active-source option")).toHaveCount(2);
+  // A separate copy: the review adds one new source.
+  await expect(reviews(page)).toHaveCount(1);
+  await expect(page.locator("#apply-studio")).toHaveText("Add to map");
+  page.once("dialog", dialog => dialog.accept());
+  await studio.locator("#studio-x").click();
+  await expect(studio).toBeHidden();
+  await expect(page.locator(".source-name")).toHaveCount(2);
 });

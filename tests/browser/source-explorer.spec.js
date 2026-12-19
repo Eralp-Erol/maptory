@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { freeCenter } from "./map-center.js";
+import { openLayer, openSource, sourceMenu } from "./helpers.js";
 
 const source = (id, title, offset, lead) => ({
   id,
@@ -51,109 +52,89 @@ const openWorkspace = page => page.locator("#file").setInputFiles({
   mimeType: "application/json",
   buffer: Buffer.from(JSON.stringify(workspace)),
 });
-const choose = (page, id) => page.locator("#active-source").selectOption(id);
 const search = page => page.locator("#search");
 const kind = page => page.getByRole("combobox", { name: "Kind", exact: true });
 const count = page => page.locator("#count");
-const fit = page => page.locator("#fit").click();
 const shape = (page, source, id) => page.locator(`#map [data-key='${JSON.stringify([source, id])}']`);
+// Opens a source's only layer, where its filters and related-record groups are.
+const choose = async (page, title) => {
+  await openSource(page, title);
+  await openLayer(page, "Points");
+};
+const withoutWebGL = page => page.addInitScript(() => {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+    if (type.includes("webgl")) return null;
+    return getContext.call(this, type, ...args);
+  };
+});
 
 test.beforeEach(async ({ page }) => {
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
 });
 
-test("restores each source's query controls and SVG view without changing other sources' matches", async ({ page }) => {
-  await page.addInitScript(() => {
-    const getContext = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
-      if (type.includes("webgl")) return null;
-      return getContext.call(this, type, ...args);
-    };
-  });
+test("each source keeps its own filters, one search covers every source, and Undo brings a removed source's filters back", async ({ page }) => {
+  await withoutWebGL(page);
   await page.goto("/");
-  await expect(page.locator("#open")).toBeEnabled();
+  await expect(page.locator("#workspace-name")).toBeEnabled();
   await openWorkspace(page);
-  await expect(page.locator("#title")).toHaveText("Alpha");
-  const svg = page.locator("#map svg");
-  const north = page.locator('#groups button[aria-label="north"]');
-  const south = page.locator('#groups button[aria-label="south"]');
-  const clickFacet = async button => {
-    await page.locator("#toggle-layers").click();
-    await button.click();
-    await page.getByRole("button", { name: "Close layers", exact: true }).click();
-  };
+  await expect(page.locator(".source-name")).toHaveText(["Beta", "Alpha"]);
+  const north = page.locator("#groups .group-row", { hasText: / North$/ });
+  const south = page.locator("#groups .group-row", { hasText: / South$/ });
 
-  await search(page).fill("Cedar");
+  await choose(page, "Alpha");
   await kind(page).selectOption("Tree");
-  await clickFacet(south);
-  await expect(count(page)).toHaveText("1 / 3");
-  await fit(page);
-  const alphaView = await svg.getAttribute("viewBox");
-  expect(alphaView).toBeTruthy();
-
-  await choose(page, "beta");
-  await expect(svg).toHaveAttribute("viewBox", alphaView);
-  await expect(search(page)).toHaveValue("");
-  await expect(count(page)).toHaveText("3 / 3");
+  // Group rows are pressed while shown; pressing one hides that group.
+  await south.click();
+  await expect(count(page)).toHaveText("4 / 6");
   await expect(shape(page, "alpha", "shared")).toHaveCount(1);
   await expect(shape(page, "alpha", "row-2")).toHaveCount(0);
-  await expect(shape(page, "alpha", "row-3")).toHaveCount(0);
+  await expect(shape(page, "beta", "shared")).toHaveCount(1);
 
-  await search(page).fill("bench");
+  await choose(page, "Beta");
+  await expect(kind(page)).toHaveValue("");
   await kind(page).selectOption("Bench");
-  await clickFacet(north);
-  await expect(count(page)).toHaveText("1 / 3");
-  await fit(page);
-  const betaView = await svg.getAttribute("viewBox");
-  expect(betaView).not.toBe(alphaView);
-
-  await choose(page, "alpha");
-  await expect(svg).toHaveAttribute("viewBox", alphaView);
-  await expect(search(page)).toHaveValue("Cedar");
-  await expect(kind(page)).toHaveValue("Tree");
-  await expect(north).toHaveAttribute("aria-pressed", "true");
-  await expect(south).toHaveAttribute("aria-pressed", "false");
-  await expect(shape(page, "beta", "shared")).toHaveCount(0);
+  await north.click();
+  await expect(count(page)).toHaveText("2 / 6");
   await expect(shape(page, "beta", "row-3")).toHaveCount(1);
+  await expect(shape(page, "alpha", "shared")).toHaveCount(1);
+  await expect(page.locator("#filter-strip-text")).toHaveText("4 filters on · Beta, Alpha");
 
-  await choose(page, "beta");
-  await expect(svg).toHaveAttribute("viewBox", betaView);
-  await expect(search(page)).toHaveValue("bench");
-  await expect(kind(page)).toHaveValue("Bench");
-  await expect(north).toHaveAttribute("aria-pressed", "false");
-  await expect(south).toHaveAttribute("aria-pressed", "true");
-  await clickFacet(page.getByRole("button", { name: "Hide all", exact: true }));
-  await expect(count(page)).toHaveText("0 / 3");
-  await expect(page.locator("#fit")).toBeDisabled();
-  await expect(svg).toHaveAttribute("viewBox", betaView);
-  await choose(page, "alpha");
-  await expect(count(page)).toHaveText("1 / 3");
-  await choose(page, "beta");
-  await expect(count(page)).toHaveText("0 / 3");
+  await choose(page, "Alpha");
+  await expect(kind(page)).toHaveValue("Tree");
   await expect(south).toHaveAttribute("aria-pressed", "false");
+  await expect(north).toHaveAttribute("aria-pressed", "true");
 
-  await page.locator("#studio-open").click();
-  await page.getByRole("button", { name: "Beta: remove the source", exact: true }).click();
-  await page.locator("#apply-studio").click();
-  await expect(page.locator("#title")).toHaveText("Alpha");
-  await page.locator("#undo-studio").click();
-  await choose(page, "beta");
-  await expect(search(page)).toHaveValue("bench");
-  await expect(count(page)).toHaveText("0 / 3");
-  await expect(svg).toHaveAttribute("viewBox", betaView);
+  // One search narrows every source on top of its own filters.
+  await page.locator("#filter-strip").getByRole("button", { name: "Clear" }).click();
+  await expect(count(page)).toHaveText("6 / 6");
+  await search(page).fill("Cedar");
+  await expect(count(page)).toHaveText("4 / 6");
+  await expect(page.locator("#search-results .result-group")).toHaveText(["Points · Beta", "Points · Alpha"]);
+  await search(page).fill("");
 
-  await openWorkspace(page);
-  await expect(page.locator("#title")).toHaveText("Alpha");
-  await expect(search(page)).toHaveValue("");
+  await choose(page, "Beta");
+  await kind(page).selectOption("Bench");
+  await expect(count(page)).toHaveText("4 / 6");
+  await sourceMenu(page, "Beta", "Remove");
   await expect(count(page)).toHaveText("3 / 3");
+  await page.locator("#notice").getByRole("button", { name: "Undo" }).click();
+  await expect(count(page)).toHaveText("4 / 6");
+  await choose(page, "Beta");
+  await expect(kind(page)).toHaveValue("Bench");
+
+  // Opening the map file again starts without filters.
+  await openWorkspace(page);
+  await expect(count(page)).toHaveText("6 / 6");
+  await expect(page.locator("#filter-strip")).toBeHidden();
 });
 
-test("selects the rendered record from the correct source with colliding IDs and keeps the click in view", async ({ page }) => {
+test("selects the rendered record from the correct source with colliding IDs and opens it in the list", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await expect(page.locator("#open")).toBeEnabled();
+  await expect(page.locator("#workspace-name")).toBeEnabled();
   await openWorkspace(page);
-  await expect(page.locator("#title")).toHaveText("Alpha");
+  await expect(page.locator(".source-name")).toHaveText(["Beta", "Alpha"]);
   const canvas = page.locator("canvas.maplibregl-canvas");
   const clickCentered = async (name, lead) => {
     await expect(async () => {
@@ -163,42 +144,32 @@ test("selects the rendered record from the correct source with colliding IDs and
     }).toPass({ timeout: 8000 });
     await page.locator("#close").click();
   };
+  // Each source shows only its Cedar tree; one source at a time is shown and zoomed to.
+  for (const title of ["Alpha", "Beta"]) {
+    await choose(page, title);
+    await kind(page).selectOption("Tree");
+  }
+  const only = async (title, text) => {
+    const other = title === "Alpha" ? "Beta" : "Alpha";
+    await page.getByRole("checkbox", { name: `${title}: show the source` }).check();
+    await page.getByRole("checkbox", { name: `${other}: show the source` }).uncheck();
+    await search(page).fill(text);
+    await expect(count(page)).toHaveText("1 / 6");
+    await page.locator("#fit").click();
+  };
 
-  await search(page).fill("Cedar");
-  await kind(page).selectOption("Tree");
-  await fit(page);
+  await only("Alpha", "Cedar");
   await clickCentered("Alpha Cedar", "Ada");
-  const scale = page.locator(".maplibregl-ctrl-scale");
-  const fittedScale = await scale.innerText();
-  // Zoom out around the fitted record so it stays under the free-area center.
-  const center = await freeCenter(page);
-  await page.mouse.move(center.x, center.y);
-  await page.mouse.wheel(0, 600);
-  await expect(scale).not.toHaveText(fittedScale);
-  let alphaScale = await scale.innerText();
-  await expect(async () => {
-    const settled = await scale.innerText();
-    const same = settled === alphaScale;
-    alphaScale = settled;
-    expect(same).toBe(true);
-  }).toPass({ intervals: [300], timeout: 5000 });
+  // The picked record's source and layer open in the list.
+  await search(page).fill("");
+  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".layer-open", { hasText: "Points" })).toHaveAttribute("aria-expanded", "true");
 
-  await choose(page, "beta");
-  await expect(scale).toHaveText(alphaScale);
-  await clickCentered("Alpha Cedar", "Ada");
-  await expect(page.locator("#active-source")).toHaveValue("alpha");
-  await expect(search(page)).toHaveValue("Cedar");
-  await expect(kind(page)).toHaveValue("Tree");
-  await clickCentered("Alpha Cedar", "Ada");
-
-  await choose(page, "beta");
-  await search(page).fill("Cedar");
-  await kind(page).selectOption("Tree");
-  await fit(page);
+  await only("Beta", "Cedar");
   await clickCentered("Beta Cedar", "Deniz");
-  await choose(page, "alpha");
-  await expect(scale).toHaveText(alphaScale);
+  await search(page).fill("");
+  await expect(page.locator(".source-expand", { hasText: "Beta" })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "false");
+  await only("Alpha", "Cedar");
   await clickCentered("Alpha Cedar", "Ada");
-  await choose(page, "beta");
-  await clickCentered("Beta Cedar", "Deniz");
 });

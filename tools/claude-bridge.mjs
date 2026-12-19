@@ -92,7 +92,20 @@ export function toolStatus(event) {
     .map(part => STATUS[part.name] ?? "Working…");
 }
 
-const missing = "Claude Code was not found on this computer. Install Claude Code and sign in with `claude login` in a terminal.";
+const missing = "Claude Code was not found on this computer. Install Claude Code and sign in with `claude auth login` in a terminal.";
+
+// Whether Claude Code is signed in, from `claude auth status --json`. Only the yes or no leaves this function:
+// the account's email, organisation and plan stay on this computer. null means it could not be told.
+function signedIn(command) {
+  return new Promise(ok => execFile(command, ["auth", "status", "--json"], { timeout: 10000, env: claudeEnv() }, (error, out) => {
+    try {
+      const { loggedIn } = JSON.parse(String(out));
+      ok(typeof loggedIn === "boolean" ? loggedIn : null);
+    } catch {
+      ok(error?.code === "ENOENT" ? false : null);
+    }
+  }));
+}
 
 export function bridgeHandlers({ command = "claude", timeout = 240000, root, workDir = root ? join(root, "work") : WORK_DIR, downloadOptions = {} } = {}) {
   let version = null, busy = false;
@@ -131,9 +144,12 @@ export function bridgeHandlers({ command = "claude", timeout = 240000, root, wor
     // Only a found CLI is cached, so installing Claude Code while the server runs needs no restart.
     version ??= new Promise(ok => execFile(command, ["--version"], { timeout: 10000, env: claudeEnv() },
       (error, out) => ok(error ? null : String(out).trim())));
-    version.then(found => {
-      if (!found) version = null;
-      send(res, 200, found ? { ok: true, version: found } : { ok: false, error: missing });
+    version.then(async found => {
+      if (!found) {
+        version = null;
+        return send(res, 200, { ok: false, error: missing });
+      }
+      send(res, 200, { ok: true, version: found, signedIn: await signedIn(command) });
     });
   }
 

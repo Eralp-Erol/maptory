@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { addFiles, openLayer, openSource } from "./helpers.js";
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
 
@@ -43,7 +44,7 @@ test("chat applies a validated view, rejects an unknown value and undoes the vie
     { message: "The search and filters are still set.", actions: [], session: SESSION },
   ] });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   const opener = page.locator("#assistant-open");
   await opener.click();
   await expect(opener).toHaveAttribute("aria-expanded", "true");
@@ -57,6 +58,9 @@ test("chat applies a validated view, rejects an unknown value and undoes the vie
   const reply = panel.locator(".assistant-msg.claude").first();
   await expect(reply).toContainText("There are 163 records in Ankara.");
   await expect(page.locator("#count")).toHaveText("163 / 1,791");
+  // The filter shows in the strip at the top of the Layers panel, and in the filters of an open layer.
+  await expect(page.locator("#filter-strip-text")).toHaveText("1 filter on · Sample rail systems");
+  await openLayer(page, "Stations");
   await expect(page.locator("#filters select").first()).toHaveValue("Ankara");
   await expect(reply.locator(".assistant-action").first()).toContainText("View: City: Ankara · shown on the map");
   await expect(reply.locator(".assistant-action.rejected")).toContainText('Not applied: The "City" filter has no "Atlantis" value.');
@@ -94,16 +98,42 @@ test("chat applies a validated view, rejects an unknown value and undoes the vie
   await expect(opener).toBeFocused();
 });
 
-test("a missing Claude CLI is explained and the composer stays disabled", async ({ page }) => {
+test("without Claude Code the panel shows the setup steps instead of the chat", async ({ page }) => {
   const requests = await mockBridge(page, { ok: false });
   await page.goto("/");
   await page.locator("#assistant-open").click();
-  await expect(page.locator("#assistant-status")).toContainText("claude login");
+  const setup = page.locator("#assistant-setup");
+  await expect(setup).toBeVisible();
+  await expect(page.locator("#setup-server")).toHaveAttribute("data-state", "done");
+  await expect(page.locator("#setup-install")).toHaveAttribute("data-state", "next");
+  await expect(page.locator("#setup-login")).toHaveAttribute("data-state", "waiting");
+  await expect(page.locator("#assistant-form")).toBeHidden();
   await expect(page.locator("#assistant-send")).toBeDisabled();
-  await page.locator("#assistant-input").fill("Hello");
-  await page.keyboard.press("Enter");
+  await page.evaluate(() => { document.querySelector("#assistant-input").value = "Hello"; document.querySelector("#assistant-form").requestSubmit(); });
   await expect(page.locator("#assistant .assistant-msg")).toHaveCount(0);
   expect(requests).toHaveLength(0);
+});
+
+test("a signed-out Claude Code asks for claude auth login, and Check again opens the chat once signed in", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  let signedIn = false;
+  await page.route("**/__maptory/claude/status", route => route.fulfill({ json: { ok: true, version: "test", signedIn } }));
+  await page.goto("/");
+  await page.locator("#assistant-open").click();
+  await expect(page.locator("#setup-install")).toHaveAttribute("data-state", "done");
+  await expect(page.locator("#setup-login")).toHaveAttribute("data-state", "next");
+  await expect(page.locator("#setup-login")).toContainText("claude auth login");
+  await page.locator("#setup-copy").click();
+  await expect(page.locator("#assistant-status")).toHaveText("Copied: claude auth login");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("claude auth login");
+  await expect(page.locator("#assistant").getByRole("link", { name: "Setup guide" })).toHaveAttribute("target", "_blank");
+  await page.locator("#setup-check").click();
+  await expect(page.locator("#assistant-status")).toHaveText("Not ready yet.");
+  signedIn = true;
+  await page.locator("#setup-check").click();
+  await expect(page.locator("#assistant-setup")).toBeHidden();
+  await expect(page.locator("#assistant-form")).toBeVisible();
+  await expect(page.locator("#assistant-send")).toBeEnabled();
 });
 
 test("replies render as text and bridge errors appear in the conversation", async ({ page }) => {
@@ -123,7 +153,7 @@ test("on a phone the assistant is a sheet above the dock", async ({ page }) => {
   await mockBridge(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   const sheet = await page.locator("#assistant").boundingBox();
   const dock = await page.locator(".shell-dock").boundingBox();
@@ -148,7 +178,7 @@ test("a layer proposal waits for Studio review, applies with Apply and is reject
     }] } });
   });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await page.locator("#assistant-input").fill("Make the stations orange");
   await page.keyboard.press("Enter");
@@ -157,21 +187,21 @@ test("a layer proposal waits for Studio review, applies with Apply and is reject
   expect(requests[0].context).toContain('- "Stations" layerId="stops": Point, visible, color #616477');
   await expect(page.locator("#studio")).toBeHidden();
 
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   const studio = page.locator("#studio");
   await expect(studio).toBeVisible();
-  await expect(page.locator("#studio-tab-proposals")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#studio-panel-proposals")).toBeVisible();
+  await expect(page.locator("#proposal-file-tools")).toBeHidden();
   const review = page.locator("#proposal-review");
   await expect(review).toContainText("Make the stations orange");
   await expect(review).toContainText("#616477 → #e07b24");
   await expect(page.locator("#apply-studio")).toBeEnabled();
   await page.locator("#apply-studio").click();
   await expect(studio).toBeHidden();
-  await page.locator("#toggle-layers").click();
   await expect(page.locator("#layers").getByRole("checkbox", { name: "Rail system: show the group" })).toBeChecked();
 
   // The workspace moved on (revision changed), so the same proposal can no longer open.
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   await expect(row).toContainText("The proposal could not be opened: The workspace changed in the meantime. Ask for the proposal again.");
   await expect(studio).toBeHidden();
   await page.locator("#undo-studio").click();
@@ -189,7 +219,7 @@ test("the workspace snapshot is uploaded once per revision, streamed replies arr
     ].join(""),
   }));
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await expect(page.locator(".assistant-privacy")).toContainText("the records Claude looks up");
   await page.locator("#assistant-input").fill("How many lines are under construction in Ankara?");
@@ -222,13 +252,13 @@ test("a column mapping from the assistant previews new pins in Studio and applie
       actions: [{ type: "mapping", source, lat: "Y", lon: "X" }] } });
   });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
-  await page.locator("#studio-open").click();
-  await page.locator("#studio-file").setInputFiles({ name: "cafes.csv", mimeType: "text/csv",
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
+  await addFiles(page, { name: "cafes.csv", mimeType: "text/csv",
     buffer: Buffer.from('Name,Y,X\nCafe A,41.01,28.97\nCafe B,41.02,29.01\nCafe C,"41,03",29.02\n') });
-  await expect(page.locator(".source-row").filter({ hasText: "cafes" })).toContainText("0 map records");
+  await expect(page.locator(".record-source").filter({ hasText: "cafes" })).toContainText("0 on the map");
   await page.locator("#apply-studio").click();
-  await page.locator("#active-source").selectOption({ label: "cafes" });
+  // The assistant talks about the source open in the Layers panel.
+  await openSource(page, "cafes");
 
   await page.locator("#assistant-open").click();
   await expect(page.locator("#assistant-starters")).toContainText("Why are some rows missing from the map?");
@@ -237,15 +267,15 @@ test("a column mapping from the assistant previews new pins in Studio and applie
   await expect(row).toContainText("Mapping proposal (cafes): title Name, latitude Y, longitude X · on the map 0 → 2 / 3");
   expect(contexts[0]).toContain('Imported table. Column mapping: title "Name", latitude "", longitude "". Rows: mapped 0, unmapped 3, invalid 0.');
 
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   await expect(page.locator("#studio")).toBeVisible();
-  await expect(page.locator("#studio-tab-sources")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#studio-panel-sources")).toBeVisible();
   await expect(page.locator("#studio-status")).toContainText("The assistant's column mapping is in the preview");
-  await expect(page.locator(".source-row").filter({ hasText: "cafes" })).toContainText("2 map records");
+  await expect(page.locator(".record-source").filter({ hasText: "cafes" })).toContainText("2 on the map");
   await expect(page.locator('#studio-records [data-source] .record-review[open]')).toHaveCount(1);
   await page.locator("#apply-studio").click();
-  await expect(page.locator("#count")).toHaveText("2 / 2");
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await expect(page.locator("#count")).toHaveText("1,793 / 1,793");
+  await row.getByRole("button", { name: "Review the change" }).click();
   await expect(row).toContainText("The mapping could not be opened: The workspace changed in the meantime.");
 });
 
@@ -262,7 +292,7 @@ test("a file attached to the panel is repaired before import, previewed in Studi
         edits: [{ row: "1", column: "coord_n", value: "41.0369", reason: "Decimal comma" }, { row: "1", column: "District", value: "Üsküdar", reason: "Typo" }] }] } });
   });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await page.locator("#assistant-file").setInputFiles({ name: "places.csv", mimeType: "text/csv",
     buffer: Buffer.from('Place,District,coord_n,coord_e\nModa Sahil,Kadıköy,40.9812,29.0247\nKuzguncuk,Üskdar,"41,0369",29.0310\nBelgrad Ormanı,Sarıyer,,\n') });
@@ -283,18 +313,18 @@ test("a file attached to the panel is repaired before import, previewed in Studi
   const text = (await (await import("node:fs/promises")).readFile(await file.path(), "utf8")).replace(/^﻿/, "");
   expect(text.split("\r\n")[2]).toBe('Kuzguncuk,Üsküdar,41.0369,29.0310,"coord_n: 41,0369 → 41.0369; District: Üskdar → Üsküdar"');
 
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   await expect(page.locator("#studio")).toBeVisible();
   await expect(page.locator("#studio-status")).toContainText("The assistant's fixes are in the preview");
-  await expect(page.locator(".source-row").filter({ hasText: "places" })).toContainText("2 map records");
+  await expect(page.locator(".record-source").filter({ hasText: "places" })).toContainText("2 on the map");
   const repairs = page.locator("#studio-records .repair-review");
   await expect(repairs.locator("summary")).toHaveText("Assistant fixes (2)");
   await expect(repairs.locator("li").first()).toContainText("Row 3 · coord_n: 41,0369 → 41.0369Decimal comma");
   await page.locator("#apply-studio").click();
-  await page.locator("#active-source").selectOption({ label: "places" });
-  await expect(page.locator("#count")).toHaveText("2 / 2");
+  await expect(page.locator(".source-name").first()).toHaveText("places");
+  await expect(page.locator("#count")).toHaveText("1,793 / 1,793");
 
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   await expect(row).toContainText("The fix could not be opened: This file is already in the workspace.");
   await page.locator("#assistant-input").fill("Thanks");
   await page.keyboard.press("Enter");
@@ -304,7 +334,7 @@ test("a file attached to the panel is repaired before import, previewed in Studi
 test("a non-table file is refused and files dropped on the panel attach instead of opening Studio", async ({ page }) => {
   await mockBridge(page);
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await page.locator("#assistant-file").setInputFiles({ name: "area.geojson", mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({ type: "FeatureCollection", features: [{ type: "Feature", properties: { name: "A" }, geometry: { type: "Point", coordinates: [29, 41] } }] })) });
@@ -337,7 +367,7 @@ test("estimated locations need an OpenStreetMap candidate, show as rings with th
       actions: [{ type: "repair", source, estimates: [{ row: "1", candidate: "way/25453450", reason: "District and city match" }] }] } });
   });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await page.locator("#assistant-file").setInputFiles({ name: "parks.csv", mimeType: "text/csv",
     buffer: Buffer.from("Name,District,lat,lon\nYıldız Parkı,Beşiktaş,41.0486,29.0122\nBelgrad Ormanı,Sarıyer,,\n") });
@@ -350,32 +380,35 @@ test("estimated locations need an OpenStreetMap candidate, show as rings with th
   await page.keyboard.press("Enter");
   const row = page.locator("#assistant .assistant-action").nth(1);
   await expect(row).toContainText("Fix proposal (parks): on the map 1 → 1 / 2 · 1 estimated location (OpenStreetMap)");
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   const estimates = page.locator("#studio-records .estimate-review");
   await expect(estimates.locator("summary")).toHaveText("Estimated locations (1)");
   await expect(estimates.locator("li")).toContainText("Row 3 · 41.18060, 28.98050 · OpenStreetMap way/25453450: Belgrad Ormanı, Sarıyer, İstanbul, Türkiye");
-  await expect(page.locator(".source-row").filter({ hasText: "parks" })).toContainText("1 estimated location");
+  await expect(page.locator(".record-source").filter({ hasText: "parks" })).toContainText("2 on the map");
   await page.locator("#apply-studio").click();
-  await page.locator("#active-source").selectOption({ label: "parks" });
-  await expect(page.locator("#count")).toHaveText("2 / 2");
-  await expect(page.locator("#legend .option", { hasText: "Estimated locations" }).locator(".swatch.ring")).toHaveCount(1);
+  await expect(page.locator("#count")).toHaveText("1,793 / 1,793");
+  await openSource(page, "parks");
+  await expect(page.locator(".layer-open", { hasText: "Estimated locations" }).locator(".swatch.ring")).toHaveCount(1);
 
-  await page.locator("#results summary").click();
+  await page.locator("#search").fill("Belgrad");
   await page.locator(".result", { hasText: "Belgrad Ormanı" }).click();
   await expect(page.locator("#detail .estimate-note")).toHaveText("Estimated location · source: OpenStreetMap (way/25453450) · Belgrad Ormanı, Sarıyer, İstanbul, Türkiye. The file has no location.");
   await page.locator("#close").click();
+  await page.locator("#search").fill("Yıldız");
   await page.locator(".result", { hasText: "Yıldız Parkı" }).click();
   await expect(page.locator("#detail .estimate-note")).toHaveCount(0);
   await page.locator("#close").click();
+  await page.locator("#search").fill("");
 
   await page.locator("#assistant-close").click();
-  await page.locator("#toggle-layers").click();
+  await openSource(page, "parks");
   await page.getByRole("button", { name: "parks: remove estimated locations" }).click();
-  await expect(page.locator("#count")).toHaveText("1 / 1");
-  await expect(page.locator("#legend")).not.toContainText("Estimated locations");
+  await expect(page.locator("#count")).toHaveText("1,792 / 1,792");
+  await expect(page.locator(".layer-open", { hasText: "Estimated locations" })).toHaveCount(0);
   await page.locator("#undo-studio").click();
-  await expect(page.locator("#count")).toHaveText("2 / 2");
-  await expect(page.locator("#legend")).toContainText("Estimated locations");
+  await expect(page.locator("#count")).toHaveText("1,793 / 1,793");
+  await openSource(page, "parks");
+  await expect(page.locator(".layer-open", { hasText: "Estimated locations" })).toHaveCount(1);
 });
 
 test("model choice is sent and kept; conversations survive a reload and can be reopened and deleted", async ({ page }) => {
@@ -384,7 +417,7 @@ test("model choice is sent and kept; conversations survive a reload and can be r
     { message: "Continuing.", session: SESSION, actions: [] },
   ] });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   const panel = page.locator("#assistant");
   await panel.locator("#assistant-model").selectOption("sonnet");
@@ -394,7 +427,7 @@ test("model choice is sent and kept; conversations survive a reload and can be r
   expect(requests[0].body.model).toBe("sonnet");
 
   await page.reload();
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await expect(panel.locator("#assistant-model")).toHaveValue("sonnet");
   await expect(panel.locator(".assistant-msg.user")).toHaveText("Only Ankara");
@@ -442,7 +475,7 @@ test("column rules repair every row of a large attached table, with their reach 
   for (let i = 0; i < 300; i++) lines.push(`Stop ${i},"41,${String(i).padStart(4, "0")}","29,${String(i).padStart(4, "0")}"`);
   lines.push(`Tower,"41°01'16""N",28.9744`);
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   await page.locator("#assistant-file").setInputFiles({ name: "stops.csv", mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) });
   await expect(page.locator("#assistant-attachment")).toContainText("stops.csv · 301 rows · 0 on the map");
@@ -456,7 +489,7 @@ test("column rules repair every row of a large attached table, with their reach 
     "Turn decimal commas into points (x): 300 rows · e.g. 29,0000 → 29.0000 · 29,0001 → 29.0001 · 29,0002 → 29.0002",
     "Convert degrees-minutes-seconds to decimal degrees (y): 1 row · e.g. 41°01'16\"N → 41.021111",
   ]);
-  await row.getByRole("button", { name: "Review in Studio" }).click();
+  await row.getByRole("button", { name: "Review the change" }).click();
   const repairs = page.locator("#studio-records .repair-review").first();
   await expect(repairs.locator("summary")).toHaveText("Assistant fixes (601)");
   await expect(repairs.locator(".repair-rules li")).toHaveText(["Rule decimal-comma · y: 300 cells", "Rule decimal-comma · x: 300 cells", "Rule dms · y: 1 cell"]);
@@ -481,7 +514,7 @@ test("web search lists datasets without the workspace, and Add downloads one int
       url: "https://data.example.org/parks.csv", size: 70, type: "text/csv" } });
   });
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   const panel = page.locator("#assistant");
   await panel.getByRole("button", { name: "Search the web for data" }).click();
@@ -501,10 +534,35 @@ test("web search lists datasets without the workspace, and Add downloads one int
   await expect(cards.first().locator(".state")).toHaveText("Downloaded · 2 / 2 rows on the map · attached to the assistant");
   expect(downloads).toEqual([{ url: "https://data.example.org/parks.csv" }]);
   await expect(page.locator("#assistant-attachment")).toContainText("parks.csv · 2 rows · 2 on the map");
-  await cards.first().getByRole("button", { name: "Review in Studio" }).click();
-  await expect(page.locator(".source-row").filter({ hasText: "Parks in İzmir" })).toContainText("2 map records");
+  await cards.first().getByRole("button", { name: "Review the change" }).click();
+  await expect(page.locator(".record-source").filter({ hasText: "Parks in İzmir" })).toContainText("2 on the map");
   await page.locator("#apply-studio").click();
-  await page.locator("#active-source").selectOption({ label: "Parks in İzmir" });
-  await expect(page.locator("#source")).toHaveText("Source · İzmir Metropolitan Municipality · CC BY 4.0");
-  await expect(page.locator("#source")).toHaveAttribute("href", "https://data.example.org/dataset/parks");
+  await openSource(page, "Parks in İzmir");
+  await expect(page.locator(".source-credit")).toHaveText("Source · İzmir Metropolitan Municipality · CC BY 4.0");
+  await expect(page.locator(".source-credit")).toHaveAttribute("href", "https://data.example.org/dataset/parks");
+});
+
+test("a running reply can be stopped, and closing the panel says the reply stopped", async ({ page }) => {
+  await mockSnapshot(page);
+  await page.route("**/__maptory/claude/status", route => route.fulfill({ json: { ok: true, version: "test" } }));
+  // The bridge never answers, so the reply stays running until it is stopped.
+  await page.route("**/__maptory/claude/chat", () => {});
+  await page.goto("/");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
+  await page.locator("#assistant-open").click();
+  const panel = page.locator("#assistant");
+  const send = page.locator("#assistant-send");
+  await page.locator("#assistant-input").fill("What's here?");
+  await page.keyboard.press("Enter");
+  await expect(send).toHaveAccessibleName("Stop the reply");
+  await send.click();
+  await expect(panel.locator(".assistant-msg.stopped")).toHaveText("Reply stopped.");
+  await expect(send).toHaveAccessibleName("Send");
+
+  await page.locator("#assistant-input").fill("Again");
+  await page.keyboard.press("Enter");
+  await expect(send).toHaveAccessibleName("Stop the reply");
+  await page.locator("#assistant-close").click();
+  await page.locator("#assistant-open").click();
+  await expect(panel.locator(".assistant-msg.stopped")).toHaveCount(2);
 });

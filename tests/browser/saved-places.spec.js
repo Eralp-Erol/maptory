@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openLayer, openSource, sourceMenu } from "./helpers.js";
 
 // A synthetic saved-places package (no personal data) in the shape tools/verify-saved-places.mjs writes.
 const place = (id, name, coordinates, extra = {}) => ({ id, type: "Feature", geometry: { type: "Point", coordinates },
@@ -19,21 +20,24 @@ const saved = {
 
 test("verified estimates in category layers are rings with a source, can be hidden, removed and restored", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#file").setInputFiles({ name: "saved.maptory.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(saved)) });
-  await expect(page.locator("#title")).toHaveText("Saved places");
+  await expect(page.locator("#workspace-name")).toHaveText("Saved places");
   await expect(page.locator("#count")).toHaveText("2 / 2");
-  await expect(page.locator("#legend .option", { hasText: "Estimated location (OpenStreetMap)" }).locator(".swatch.ring")).toHaveCount(1);
+  await openSource(page, "Saved places");
+  await openLayer(page, "Food");
+  await expect(page.locator(".layer-body .layer-key .option", { hasText: "Estimated location (OpenStreetMap)" }).locator(".swatch.ring")).toHaveCount(1);
 
-  await page.locator("#results summary").click();
+  await page.locator("#search").fill("Lale");
   await page.locator(".result", { hasText: "Lale Ocakbaşı" }).click();
   await expect(page.locator("#detail .estimate-note")).toHaveText("Estimated location · source: OpenStreetMap (node/1) · Lale Ocakbaşı, Hamburg. The source data had only a rough location.");
   await page.locator("#close").click();
+  await page.locator("#search").fill("");
+  await openLayer(page, "Food");
 
-  await page.locator("#toggle-layers").click();
   await page.getByLabel("Show estimated locations (1)").uncheck();
   await expect(page.locator("#count")).toHaveText("1 / 2");
-  await expect(page.locator("#legend")).not.toContainText("Estimated location");
+  await expect(page.locator(".layer-body")).not.toContainText("Estimated location");
   await page.getByLabel("Show estimated locations (1)").check();
   await expect(page.locator("#count")).toHaveText("2 / 2");
 
@@ -42,8 +46,8 @@ test("verified estimates in category layers are rings with a source, can be hidd
   await page.locator("#undo-studio").click();
   await expect(page.locator("#count")).toHaveText("2 / 2");
 
-  await page.keyboard.press("Escape");
-  await page.locator("#studio-open").click();
+  await sourceMenu(page, "Saved places", "Records and details");
+  await expect(page.locator("#apply-studio")).toBeDisabled();
   const unlocated = page.locator("#studio-records .unlocated-review");
   await expect(unlocated.locator("summary")).toHaveText("Places without a pin (1)");
   await unlocated.locator("summary").click();

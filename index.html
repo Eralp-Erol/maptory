@@ -12,86 +12,114 @@
   </head>
   <body>
     <header>
+      <div class="top-left">
+      <div class="top-row">
       <div class="brand">
         <img src="/mark.svg" alt="" width="31" height="31" />maptory
       </div>
-      <nav class="shell-dock" aria-label="File and view">
-        <button id="studio-open" class="shell-dock-item" aria-label="Data and layers" aria-haspopup="dialog" aria-expanded="false" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg><span>Studio</span></button>
+      <div class="workspace-name">
+        <button type="button" id="workspace-name" aria-haspopup="menu" aria-expanded="false" aria-controls="map-menu" disabled><span id="workspace-name-text">Loading data…</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+        <input id="workspace-name-input" aria-label="Map name" maxlength="120" autocomplete="off" hidden />
+        <div id="map-menu" class="map-menu" role="menu" aria-label="Map" popover>
+          <button type="button" role="menuitem" id="map-rename"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/></svg>Rename</button>
+          <button type="button" role="menuitem" id="map-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New map</button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" id="open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/></svg>Open map file…</button>
+          <button type="button" role="menuitem" id="export" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>Export map file</button>
+          <div class="menu-sep" role="separator"></div>
+          <button type="button" role="menuitem" id="map-proposal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>Layer proposal file…</button>
+        </div>
+      </div>
+      </div>
+      <div class="panel-toggles" role="group" aria-label="Map panel">
+        <button class="shell-pill" id="toggle-layers" aria-controls="explorer" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>Layers</button>
+      </div>
+      </div>
+      <nav class="shell-dock" aria-label="Panels">
         <button id="assistant-open" class="shell-dock-item" aria-label="Assistant" aria-controls="assistant" aria-expanded="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8zM6 16.5l.6 1.4 1.4.6-1.4.6L6 20.5l-.6-1.4-1.4-.6 1.4-.6z"/></svg><span>Assistant</span></button>
-        <button id="undo-studio" class="shell-dock-item" aria-label="Undo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg><span>Undo</span></button>
-        <button id="open" class="shell-dock-item" aria-label="Open workspace" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/></svg><span>Open</span></button>
-        <button id="export" class="shell-dock-item" aria-label="Export" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg><span>Export</span></button>
-        <button id="theme" class="shell-dock-item" aria-label="Dark theme" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13.3A9 9 0 1 1 10.7 3.1a7 7 0 0 0 10.2 10.2Z"/></svg><span>Theme</span></button>
         <input id="file" type="file" accept=".json,.geojson" hidden />
       </nav>
     </header>
     <main>
-      <aside id="explorer" class="shell-glass-panel" aria-label="Data explorer">
-        <button type="button" class="shell-icon-button" id="explorer-close" aria-label="Close the data explorer">×</button>
-        <div class="dataset-head">
-          <h1 id="title">Loading data…</h1>
-          <p id="workspace-meta" hidden></p>
-          <a id="source" target="_blank" rel="noopener noreferrer"></a>
+      <aside id="explorer" class="shell-panel" aria-label="Layers">
+        <button type="button" class="bottom-sheet-handle"></button>
+        <div class="panel-head" id="panel-head">
+          <div class="search-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></svg>
+            <label class="sr" for="search" id="search-label">Search layers and records</label
+            ><input id="search" type="search" placeholder="Search layers and records" autocomplete="off" disabled />
+          </div>
+          <div class="list-views" id="list-views" role="group" aria-label="Show sources">
+            <button type="button" class="list-view" data-view="all" aria-pressed="true">All <b id="count-all">0</b></button>
+            <button type="button" class="list-view" data-view="visible" aria-pressed="false">Visible <b id="count-visible">0</b></button>
+            <button type="button" class="list-view" data-view="filtered" aria-pressed="false">Filtered <b id="count-filtered">0</b></button>
+            <button type="button" id="collapse-all" class="shell-icon-button" aria-label="Collapse all" title="Collapse all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5-5 5 5"/><path d="M5 20h14M5 4h14"/></svg></button>
+          </div>
+          <div id="filter-strip" class="panel-strip" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4 1v-7.5z"/></svg><span id="filter-strip-text"></span><button type="button" id="clear-filters" class="link-button">Clear</button></div>
+          <div id="solo-strip" class="panel-strip" hidden><span id="solo-strip-text"></span><button type="button" id="show-all-again" class="link-button">Show all again</button></div>
         </div>
-        <label class="source-picker" id="source-picker" hidden>Searched source
-          <select id="active-source"></select>
-        </label>
-        <label class="sr" for="search" id="search-label">Search the data</label
-        ><input
-          id="search"
-          type="search"
-          placeholder="Search the data…"
-          autocomplete="off" disabled
-        />
-        <div id="filters"></div>
-        <div id="empty-workspace" hidden>
-          <p>Add a file to show data on the map.</p>
-          <button type="button" id="empty-add" class="primary">Add file</button>
-          <h2>Example maps</h2>
-          <div id="example-maps"></div>
-          <button type="button" id="empty-open" class="link-button">Open a saved workspace</button>
+        <div class="panel-list" id="panel-list">
+          <div id="layers"></div>
+          <div id="search-results" hidden></div>
+          <p id="no-results" role="status" hidden></p>
+          <button id="clear-explorer" type="button" class="link-button" hidden>Clear the search</button>
+          <div id="empty-workspace" hidden>
+            <h2>Your map is empty</h2>
+            <p>Add a CSV, GeoJSON or maptory file, or start from an example. Everything stays in this browser.</p>
+          </div>
+          <section id="add-data-panel" aria-labelledby="add-data-heading" hidden>
+            <h2 id="add-data-heading">Add data</h2>
+            <label class="file-drop" for="studio-file">
+              <span class="file-drop-title">Choose files or drop them on the map</span>
+              <span class="file-drop-hint">CSV, JSON or GeoJSON · several at once</span>
+              <input id="studio-file" class="sr" type="file" multiple accept=".csv,.json,.geojson">
+            </label>
+            <label id="saved-lists-target" hidden>How to add saved places
+              <select id="saved-lists-mode"></select>
+            </label>
+            <h3>Example maps</h3>
+            <div id="example-maps"></div>
+            <button type="button" id="empty-open" class="link-button" hidden>Open a map file…</button>
+          </section>
         </div>
-        <p id="no-results" role="status" hidden></p>
-        <button id="clear-explorer" type="button" hidden>Clear search and filters</button>
-        <div class="results-wrap">
-          <button type="button" id="fit" class="results-fit" aria-label="Show results on the map" title="Show results on the map" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/></svg>Show</button>
-          <details id="results">
-            <summary>Results <span id="count"></span></summary>
-            <div id="list"></div>
-          </details>
+        <div class="panel-foot" id="panel-foot">
+          <button type="button" id="add-data" class="add-data" aria-expanded="false" aria-controls="add-data-panel" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add data</button>
+          <span class="map-summary"><span id="count" title="Records on the map / all records"></span> records</span>
         </div>
-        <div id="legend"></div>
       </aside>
       <section id="canvas" aria-label="Interactive map">
         <div id="map"></div>
-        <aside id="layer-panel" class="shell-glass-panel" popover aria-label="Layers">
-          <div class="layer-head">
-            <strong>Layers</strong>
-            <button type="button" class="shell-icon-button" popovertarget="layer-panel" popovertargetaction="hide" aria-label="Close layers" autofocus>×</button>
-          </div>
-          <div class="layer-scroll"><div id="layers"></div><div id="groups"></div></div>
-        </aside>
-        <div class="map-actions map-panel-actions">
-          <button class="shell-pill" popovertarget="layer-panel" id="toggle-layers" aria-controls="layer-panel" aria-expanded="false" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg>Layers</button>
-          <button class="shell-pill" id="browse" aria-controls="explorer" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Data explorer</button>
-        </div>
+        <p id="map-loading" role="status">Loading map…</p>
+        <div id="map-tip" aria-hidden="true" hidden></div>
+        <div id="drop-hint" aria-hidden="true" hidden><span>Drop to add data</span></div>
         <div class="map-actions map-fit-actions">
           <button class="shell-pill" id="fit-workspace" aria-label="Show all sources on the map" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="fit-wide">Show all</span><span class="fit-compact">All</span></button>
+        </div>
+        <div class="map-tools" role="toolbar" aria-label="Map tools">
+          <button id="undo-studio" class="map-tool" title="Undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+          <button id="basemap" class="map-tool" title="Basemap" aria-label="Basemap: Map" aria-haspopup="menu" aria-expanded="false" aria-controls="basemap-menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 6-3 6 3 6-3v13l-6 3-6-3-6 3z"/><path d="M9 4v13M15 7v13"/></svg></button>
+          <button id="theme" class="map-tool" title="Dark theme" aria-label="Dark theme" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13.3A9 9 0 1 1 10.7 3.1a7 7 0 0 0 10.2 10.2Z"/></svg></button>
+        </div>
+        <div id="basemap-menu" class="map-menu basemap-menu" role="menu" aria-label="Basemap" popover>
+          <button type="button" role="menuitemradio" data-basemap="map" aria-checked="true">Map</button>
+          <button type="button" role="menuitemradio" data-basemap="satellite" aria-checked="false">Satellite</button>
+          <button type="button" role="menuitemradio" data-basemap="hybrid" aria-checked="false">Hybrid</button>
+          <p class="menu-note">Imagery: Sentinel-2 cloudless 2025 by EOX, sharp to about a town district. The area you view is requested from EOX.</p>
         </div>
         <div id="notice" role="status" hidden></div>
         <aside
           id="detail"
-          class="bottom-sheet shell-glass-panel"
+          class="bottom-sheet shell-panel"
           aria-labelledby="detail-title"
           hidden
         >
-          <div class="bottom-sheet-handle"></div>
+          <button type="button" class="bottom-sheet-handle"></button>
           <button class="shell-icon-button" id="close" aria-label="Close details">×</button>
           <h2 id="detail-title"></h2>
           <div id="fields"></div>
         </aside>
-        <aside id="assistant" class="bottom-sheet shell-glass-panel" aria-labelledby="assistant-title" hidden>
-          <div class="bottom-sheet-handle"></div>
+        <aside id="assistant" class="bottom-sheet shell-panel" aria-labelledby="assistant-title" hidden>
+          <button type="button" class="bottom-sheet-handle"></button>
           <div class="assistant-head">
             <div>
               <h2 id="assistant-title">Assistant</h2>
@@ -107,8 +135,21 @@
             <p class="assistant-history-note">Stored only in this browser. Old proposals are not applied again.</p>
             <button type="button" id="assistant-history-clear" class="link-button">Delete all</button>
           </section>
+          <section id="assistant-setup" aria-labelledby="assistant-setup-title" hidden>
+            <h3 id="assistant-setup-title">Set up the assistant</h3>
+            <p>The assistant runs Claude Code on this computer, with your own Claude account. Your map stays here; Claude reads it through maptory's read-only tools.</p>
+            <ol class="setup-steps">
+              <li id="setup-server"><span class="setup-mark" aria-hidden="true"></span><span><strong>maptory server</strong><small>Start maptory with <code>npm run dev</code>.</small></span></li>
+              <li id="setup-install"><span class="setup-mark" aria-hidden="true"></span><span><strong>Claude Code installed</strong><small>Install Claude Code, then check again.</small></span></li>
+              <li id="setup-login"><span class="setup-mark" aria-hidden="true"></span><span><strong>Signed in</strong><small>In a terminal, run <code id="setup-login-command">claude auth login</code> <button type="button" id="setup-copy" class="link-button">Copy</button></small></span></li>
+            </ol>
+            <div class="setup-actions">
+              <button type="button" id="setup-check" class="primary">Check again</button>
+              <a href="https://docs.claude.com/en/docs/claude-code/overview" target="_blank" rel="noopener noreferrer">Setup guide</a>
+            </div>
+          </section>
           <div id="assistant-log" aria-live="polite" aria-relevant="additions"></div>
-          <div id="assistant-starters" aria-label="Example questions"></div>
+          <div id="assistant-starters" role="group" aria-label="Example questions"></div>
           <p id="assistant-status" role="status"></p>
           <div id="assistant-attachment" hidden>
             <span id="assistant-attachment-label"></span>
@@ -134,57 +175,33 @@
           </form>
           <details class="assistant-privacy">
             <summary>Where does my data go?</summary>
-            <p>Messages, a summary of the workspace and the records Claude looks up go to Anthropic through your Claude account. To estimate a location, only place names are sent to OpenStreetMap. When searching the web for data, Claude sees only your message, not your workspace; a file you pick is downloaded only when you press Add.</p>
+            <p>Messages, a summary of the map and the records Claude looks up go to Anthropic through your Claude account. To estimate a location, only place names are sent to OpenStreetMap. When searching the web for data, Claude sees only your message, not your map; a file you pick is downloaded only when you press Add.</p>
           </details>
         </aside>
       </section>
     </main>
-    <dialog class="shell-glass-panel" id="studio" aria-labelledby="studio-title">
+    <dialog class="shell-panel" id="studio" aria-labelledby="studio-title">
       <div class="studio-head">
-        <h2 id="studio-title">Data and layers</h2>
-        <form method="dialog"><button class="shell-icon-button" aria-label="Close Studio">×</button></form>
-      </div>
-      <div class="studio-tabs" role="tablist" aria-label="Studio sections">
-        <button type="button" role="tab" id="studio-tab-sources" aria-controls="studio-panel-sources" aria-selected="true">Sources</button>
-        <button type="button" role="tab" id="studio-tab-layers" aria-controls="studio-panel-layers" aria-selected="false" tabindex="-1">Layers</button>
-        <button type="button" role="tab" id="studio-tab-proposals" aria-controls="studio-panel-proposals" aria-selected="false" tabindex="-1">Proposals</button>
+        <h2 id="studio-title">Review</h2>
+        <button type="button" id="studio-x" class="shell-icon-button" aria-label="Close Review">×</button>
       </div>
       <div class="studio-body">
-        <section role="tabpanel" id="studio-panel-sources" aria-labelledby="studio-tab-sources">
-          <label class="file-drop" for="studio-file">
-            <span class="file-drop-title">Choose files or drop them here</span>
-            <span class="file-drop-hint">CSV, JSON or GeoJSON · you can choose several files</span>
-            <input id="studio-file" class="sr" type="file" multiple accept=".csv,.json,.geojson">
-          </label>
-          <label id="saved-lists-target" hidden>How to add saved places
-            <select id="saved-lists-mode"></select>
-          </label>
-          <section class="source-manager" aria-labelledby="sources-heading">
-            <div class="source-manager-head"><h3 id="sources-heading">Data sources</h3><span id="source-count"></span></div>
-            <div id="studio-sources"></div>
-            <p class="source-hint">Removed sources leave the workspace only when you press Apply. The original files are not deleted. Change visibility from the Layers panel on the map.</p>
-          </section>
+        <section id="studio-panel-sources" aria-label="New layers">
+          <p class="source-hint">Check the new layers before they go on the map. The original files are not changed.</p>
           <div id="studio-records"></div>
         </section>
-        <section role="tabpanel" id="studio-panel-layers" aria-labelledby="studio-tab-layers" hidden>
-          <details id="studio-stack">
-            <summary>Drawing order</summary>
-            <p class="source-hint">The top layer is drawn in front on the map.</p>
-            <ol id="studio-layer-order"></ol>
-          </details>
-          <p class="source-hint">Edit group names, styles and detail fields here.</p>
-          <div id="studio-layers"></div><datalist id="group-names"></datalist>
-        </section>
-        <section role="tabpanel" id="studio-panel-proposals" aria-labelledby="studio-tab-proposals" hidden>
-          <p class="source-hint">Give the layer list to a chat and get a proposal file back; changes are shown here before they are applied.</p>
-          <div class="proposal-actions">
-            <button id="copy-chat-context" type="button">Copy the layer list</button>
+        <section id="studio-panel-proposals" aria-label="Layer proposal" hidden>
+          <div id="proposal-file-tools">
+            <p class="source-hint">Give the layer list to a chat and get a proposal file back; the changes are shown here before they are applied.</p>
+            <div class="proposal-actions">
+              <button id="copy-chat-context" type="button">Copy the layer list</button>
+            </div>
+            <label class="file-drop" for="proposal-file">
+              <span class="file-drop-title">Choose a proposal file</span>
+              <span class="file-drop-hint">JSON · up to 128 KB</span>
+              <input id="proposal-file" class="sr" type="file" accept=".json,application/json">
+            </label>
           </div>
-          <label class="file-drop" for="proposal-file">
-            <span class="file-drop-title">Choose a proposal file</span>
-            <span class="file-drop-hint">JSON · up to 128 KB</span>
-            <input id="proposal-file" class="sr" type="file" accept=".json,application/json">
-          </label>
           <section id="proposal-review" aria-label="Proposed changes" tabindex="-1" hidden></section>
         </section>
       </div>
@@ -194,14 +211,14 @@
           <p id="studio-dirty"></p>
         </div>
         <div class="studio-footer-actions">
-          <button type="button" id="studio-cancel">Close</button>
-          <button id="apply-studio" type="button" class="primary">Apply</button>
+          <button type="button" id="studio-cancel">Discard</button>
+          <button id="apply-studio" type="button" class="primary">Add to map</button>
         </div>
       </div>
     </dialog>
-    <dialog class="shell-glass-panel" id="open-confirm" aria-labelledby="open-confirm-title">
-      <h2 id="open-confirm-title">Replace the workspace</h2>
-      <p id="open-confirm-text">The file you open replaces this workspace. After replacing it, you can return to this workspace with Undo.</p>
+    <dialog class="shell-panel" id="open-confirm" aria-labelledby="open-confirm-title">
+      <h2 id="open-confirm-title">Replace the map</h2>
+      <p id="open-confirm-text">The file you open replaces this map. After replacing it, you can return to this map with Undo.</p>
       <div class="dialog-actions">
         <button type="button" id="open-cancel">Cancel</button>
         <button type="button" id="open-export">Export first</button>

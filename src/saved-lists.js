@@ -1,5 +1,6 @@
 import { prop, validate } from "./dataset.js";
 import { googlePin, googlePlaceKey } from "./google-maps.js";
+import { newId } from "./id.js";
 
 const title = "Saved places";
 const colors = ["#287a71", "#a44e28", "#815783", "#346c9e", "#927026"];
@@ -145,7 +146,7 @@ function savedDataset(lists, previous) {
   return validate({
     format: "maptory",
     version: 1,
-    id: previous?.id ?? crypto.randomUUID(),
+    id: previous?.id ?? newId(),
     title: previous?.title ?? title,
     ...(previous?.source && { source: previous.source }),
     metadata: { ...previous?.metadata, savedListsVersion: 1 },

@@ -24,7 +24,7 @@ export function symbolColor(feature, style) {
     (/^#[\da-f]{6}$/i.test(String(v)) ? v : style.color)
   );
 }
-const fold = (s) =>
+export const fold = (s) =>
   String(s)
     .toLowerCase()
     .normalize("NFD")

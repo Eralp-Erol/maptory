@@ -94,7 +94,7 @@ function cities(raw) {
     data: { type: "FeatureCollection", features },
     layers: [
       { id: "cities", label: "Cities", geometry: "Point", style: { color: "#33768e", size: 4 }, where: { field: "kind", values: ["City"] } },
-      { id: "capitals", label: "Capitals", geometry: "Point", style: { color: "#aa533a", size: 6 }, where: { field: "kind", values: ["Capital"] } },
+      { id: "capitals", label: "Capitals", geometry: "Point", style: { color: "#c2187a", size: 6 }, where: { field: "kind", values: ["Capital"] } },
     ],
     filters: [
       { field: "kind", label: "Type" },

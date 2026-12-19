@@ -24,13 +24,6 @@
   --success: 46 135 87;
   --danger: 208 68 60;
 
-  /* Elevation — light mode: subtle neutral shadows */
-  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --elev-2: 0 2px 6px rgba(0, 0, 0, 0.06), 0 8px 20px -6px rgba(0, 0, 0, 0.1);
-  --elev-3:
-    0 4px 12px -2px rgba(0, 0, 0, 0.08), 0 16px 40px -8px rgba(0, 0, 0, 0.14);
-  --elev-4:
-    0 8px 24px -4px rgba(0, 0, 0, 0.12), 0 32px 64px -12px rgba(0, 0, 0, 0.22);
 }
 
 html.dark {
@@ -55,32 +48,21 @@ html.dark {
   --success: 48 209 88;
   --danger: 255 69 58;
 
-  /* Elevation — dark mode: inset top-edge highlight + strong drop shadow */
-  --elev-1:
-    0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.5);
-  --elev-2:
-    0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 6px 16px rgba(0, 0, 0, 0.55);
-  --elev-3:
-    0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 12px 32px rgba(0, 0, 0, 0.6);
-  --elev-4:
-    0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 24px 56px rgba(0, 0, 0, 0.7);
 }
 
-/* Floating shell: glass panels, top pills and the bottom dock over a full-viewport map. */
+/* Floating shell: flat, opaque panels, pills and the dock over a full-viewport map. They are told apart from
+   the map by one shared shadow, not by outlines or blur. */
 :root {
-  --shell-panel-width: 272px;
+  --shell-panel-width: 304px;
   --shell-panel-radius: 16px;
-  --shell-glass-panel: 0.95;
-  --shell-glass-controls: 0.88;
-  --shell-glass-dock: 0.85;
-  --shell-blur-panel: 24px;
-  --shell-blur-control: 16px;
   --shell-dock-offset: max(16px, env(safe-area-inset-bottom, 0px));
   --shell-top: max(8px, env(safe-area-inset-top, 0px));
   --shell-rail-offset: calc(var(--shell-dock-offset) + 64px);
+  --float-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 18px -6px rgba(0, 0, 0, 0.2);
 }
+html.dark { --float-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 24px rgba(0, 0, 0, 0.55); }
 
-.shell-glass-panel,
+.shell-panel,
 .shell-dock,
 .shell-pill,
 .brand,
@@ -88,35 +70,10 @@ html.dark {
 #error,
 #storage-recovery {
   background: rgb(var(--surface-1));
-  border: 1px solid rgb(var(--edge-subtle));
-  box-shadow: var(--elev-2);
+  border: 0;
+  box-shadow: var(--float-shadow); /* taste-skill-ignore: these float over the map */
 }
-.shell-glass-panel {
-  border-radius: var(--shell-panel-radius);
-  box-shadow: var(--elev-3);
-}
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .shell-glass-panel,
-  .shell-dock,
-  .shell-pill,
-  .brand,
-  #notice,
-  #error,
-  #storage-recovery {
-    background: rgb(var(--surface-1) / var(--glass-opacity, var(--shell-glass-controls)));
-    -webkit-backdrop-filter: blur(var(--glass-blur, var(--shell-blur-control)));
-    backdrop-filter: blur(var(--glass-blur, var(--shell-blur-control)));
-  }
-  .shell-glass-panel { --glass-opacity: var(--shell-glass-panel); --glass-blur: var(--shell-blur-panel); }
-  .shell-dock { --glass-opacity: var(--shell-glass-dock); --glass-blur: var(--shell-blur-panel); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .shell-glass-panel, .shell-dock, .shell-pill, .brand, #notice, #error, #storage-recovery {
-    background: rgb(var(--surface-1));
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
+.shell-panel { border-radius: var(--shell-panel-radius); }
 
 header {
   position: fixed;
@@ -124,10 +81,17 @@ header {
   pointer-events: none;
   z-index: 20;
 }
-.brand {
+.top-left {
   position: absolute;
   top: var(--shell-top);
   left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 96px);
+}
+.brand {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -198,7 +162,7 @@ header {
 
 main { position: relative; height: 100dvh; overflow: hidden; }
 #canvas, #map { position: absolute; inset: 0; }
-#explorer, #layer-panel {
+#explorer {
   color: rgb(var(--ink));
   width: min(var(--shell-panel-width), calc(100vw - 16px));
   margin: 0;
@@ -213,33 +177,18 @@ main { position: relative; height: 100dvh; overflow: hidden; }
   left: 8px;
   z-index: 10;
 }
-#explorer-close { float: right; margin: -4px -4px 0 4px; }
 body.explorer-collapsed #explorer { display: none; }
-#layer-panel {
-  position: fixed;
-  inset: calc(var(--shell-top) + 45px) auto auto 8px;
-  height: calc(100dvh - var(--shell-top) - var(--shell-rail-offset) - 90px);
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-}
-#layer-panel:popover-open { display: flex; }
-.layer-head { padding: 8px 12px; }
-.layer-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
 .map-actions { position: absolute; display: flex; gap: 6px; z-index: 11; }
-.map-panel-actions { left: 8px; bottom: var(--shell-rail-offset); }
 .map-fit-actions { right: 12px; top: var(--shell-top); justify-content: flex-end; }
 #map .maplibregl-ctrl-top-right { top: calc(var(--shell-top) + 48px); }
 #map .maplibregl-ctrl-bottom-left { bottom: var(--shell-dock-offset); }
 #map .maplibregl-ctrl-bottom-right { bottom: 1px; }
 .maplibregl-ctrl-group {
   border: none !important;
-  box-shadow: var(--elev-2) !important;
+  box-shadow: var(--float-shadow) !important; /* taste-skill-ignore: floats over the map */
   border-radius: 10px !important;
   overflow: hidden;
-  background: rgb(var(--surface-1) / var(--shell-glass-controls)) !important;
-  -webkit-backdrop-filter: blur(var(--shell-blur-control));
-  backdrop-filter: blur(var(--shell-blur-control));
+  background: rgb(var(--surface-1)) !important;
 }
 .maplibregl-ctrl-group button {
   background-color: transparent !important;
@@ -266,16 +215,28 @@ body.explorer-collapsed #explorer { display: none; }
   border-radius: 2px;
   margin: 0 auto 12px;
 }
+/* Add data is a side panel, not a modal: it stops above the dock so its own button can close it. */
 #studio {
-  width: min(34rem, calc(100% - 24px));
-  max-height: calc(100dvh - 2 * var(--shell-dock-offset));
+  position: fixed;
+  z-index: 30;
+  top: var(--shell-top);
+  bottom: var(--shell-rail-offset);
+  left: 8px;
+  right: 8px;
+  width: auto;
+  height: auto;
+  max-height: none;
+  margin: 0;
   overflow: hidden;
   padding: 0;
+  border: 0;
+  border-radius: var(--shell-panel-radius);
+  background: rgb(var(--surface-1));
+  box-shadow: var(--float-shadow); /* taste-skill-ignore: floats over the map */
   color: rgb(var(--ink));
 }
-#studio::backdrop { background: rgb(var(--ink) / .14); }
 @media (min-width: 850px) {
-  #studio { margin: auto 12px auto auto; }
+  #studio { left: auto; right: 12px; width: min(34rem, calc(100% - 24px)); }
 }
 #notice, #error, #storage-recovery {
   position: fixed;
@@ -329,7 +290,6 @@ body.explorer-collapsed #explorer { display: none; }
   #map .maplibregl-ctrl-bottom-left,
   #map .maplibregl-ctrl-bottom-right { bottom: calc(var(--shell-rail-offset) + 44px); }
   /* The detail sheet owns the lower half; its own close button returns the controls. */
-  body:has(#detail:not([hidden])) .map-panel-actions,
   body:has(#detail:not([hidden])) #map .maplibregl-ctrl-bottom-left,
   body:has(#detail:not([hidden])) #map .maplibregl-ctrl-bottom-right { display: none; }
 }
@@ -362,8 +322,12 @@ body.assisting #map .maplibregl-ctrl-top-right { right: calc(min(360px, 100% - 2
   }
   #assistant .bottom-sheet-handle { display: block; }
   body:has(#detail:not([hidden])) #assistant { display: none; }
-  body.assisting .map-panel-actions,
   body.assisting #map .maplibregl-ctrl-bottom-left,
   body.assisting #map .maplibregl-ctrl-bottom-right { display: none; }
   body.assisting #detail { right: 8px; }
+}
+/* The open Data panel pushes the map controls (zoom, Undo, theme) to its left, as the assistant does. */
+@media (min-width: 850px) {
+  body:has(#studio[open]) #map .maplibregl-ctrl-top-right { right: calc(min(34rem, 100% - 24px) + 12px); }
+  body:has(#studio[open]) .map-tools:not(.maplibregl-ctrl) { right: calc(min(34rem, 100% - 24px) + 22px); }
 }

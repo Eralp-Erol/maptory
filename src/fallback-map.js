@@ -33,6 +33,8 @@ export class FallbackMap {
   setTheme() {
     this.drawSelection();
   }
+  // The simple view has no camera to pan; fitting is explicit.
+  reveal() {}
   select(feature) {
     this.selection = feature ?? null;
     this.drawSelection();

@@ -187,3 +187,60 @@ test("version 2 proposals pin the draft revision, use stable layer IDs and repor
   }));
   assert.equal(p.revision, 0);
 });
+
+test("new sources with a stock colour take the next data palette colour", async () => {
+  const { addSources } = await import("../src/workspace.js");
+  const { DATA_PALETTE } = await import("../src/palette.js");
+  const table = name => readSource(name + ".csv", "name,lat,lon\nA,40,28\n");
+  const one = addSources(workspace([]), [table("a")]);
+  const custom = table("c");
+  custom.layers[0].style.color = "#ff0000";
+  const two = addSources(one, [table("b"), custom]);
+  assert.deepEqual(two.sources.map(s => s.dataset.layers[0].style.color), [DATA_PALETTE[0], DATA_PALETTE[1], "#ff0000"]);
+});
+
+test("the source list follows the drawing order, and moving a source redraws the map in the new order", async () => {
+  const { moveSource, sourceOrder, stackedLayers } = await import("../src/workspace.js");
+  const csv = (name) => readSource(name + ".csv", "name,lat,lon\nMarker,40,28");
+  const project = workspace([csv("First"), csv("Second"), csv("Third")]);
+  const titles = list => list.map(source => source.dataset.title);
+  // Without a hand-made order, a later source is drawn on top and listed first.
+  assert.deepEqual(titles(sourceOrder(project)), ["Third", "Second", "First"]);
+  const moved = moveSource(project, project.sources[0].id, 0);
+  assert.deepEqual(titles(sourceOrder(moved)), ["First", "Third", "Second"]);
+  // The map draws bottom to top: the source at the top of the list is drawn last.
+  assert.deepEqual(stackedLayers(moved).map(entry => entry.source.dataset.title), ["Second", "Third", "First"]);
+  assert.equal(moved.revision, project.revision + 1);
+  assert.equal(checkWorkspace(moved).sources.length, 3);
+  // Moving to the same place, or an unknown source, changes nothing.
+  assert.equal(moveSource(moved, moved.sources.at(-1).id, 0), moved);
+  assert.equal(moveSource(moved, "unknown", 1), moved);
+  // An index past either end clamps to it.
+  assert.deepEqual(titles(sourceOrder(moveSource(moved, sourceOrder(moved)[0].id, 99))), ["Third", "Second", "First"]);
+});
+
+test("renaming a source trims and clamps the name and keeps its records", async () => {
+  const { renameSource } = await import("../src/workspace.js");
+  const project = workspace([readSource("Places.csv", "name,lat,lon\nMarker,40,28")]);
+  const id = project.sources[0].id;
+  const renamed = renameSource(project, id, "  My   places  ");
+  assert.equal(renamed.sources[0].dataset.title, "My places");
+  assert.equal(renamed.sources[0].dataset.data.features.length, 1);
+  assert.equal(renameSource(project, id, "   "), project, "an empty name keeps the old one");
+  assert.equal(renameSource(project, id, project.sources[0].dataset.title), project);
+  assert.ok(renameSource(project, id, "x".repeat(500)).sources[0].dataset.title.length <= 200);
+  assert.equal(checkWorkspace(renamed).sources[0].dataset.title, "My places");
+});
+
+test("new sources take palette colours the map does not use yet; packages keep their own", async () => {
+  const { addSources } = await import("../src/workspace.js");
+  const csv = (name) => readSource(name + ".csv", "name,lat,lon\nMarker,40,28");
+  let project = workspace([]);
+  for (const name of ["A", "B", "C"]) project = addSources(project, [csv(name)]);
+  const colours = project.sources.map(source => source.dataset.layers[0].style.color);
+  assert.equal(new Set(colours).size, 3);
+  const pack = { ...csv("Pack"), id: "pack" };
+  pack.layers = pack.layers.map(layer => ({ ...layer, style: { ...layer.style, color: "#123456" } }));
+  const withPack = addSources(project, [pack]);
+  assert.equal(withPack.sources.at(-1).dataset.layers[0].style.color, "#123456");
+});

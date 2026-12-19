@@ -1,18 +1,34 @@
-import { workspace, checkWorkspace, layerKey, replaceDataset, stackedLayers } from "./workspace.js";
+import {
+  addSources, workspace, checkWorkspace, layerKey, moveLayer, moveSource, removeSource, renameSource, replaceDataset,
+  retitle, sourceOrder, stackedLayers, starterDatasets, workspaceTitle,
+} from "./workspace.js";
+import { paletteColor } from "./palette.js";
+import { bottomSheet } from "./sheet.js";
 import { withoutEstimates } from "./repair.js";
-import {initEditor} from "./editor.js";
+import { initEditor } from "./editor.js";
 import { initAssistant } from "./assistant.js";
 import { openWorkspaceStorage, restoreWorkspace, storeWorkspace } from "./workspace-storage.js";
 import "./style.css";
-import { select } from "./query.js";
+import { select, symbolColor } from "./query.js";
 import { FallbackMap } from "./fallback-map.js";
 import { ViewerMap } from "./map.js";
-import { $, controls, details, layerControls, results, workspaceLegend } from "./panels.js";
+import { $, details, resultLayer, placeOptions } from "./panels.js";
+import { inView, renderSearch, renderSources, sourceVisible } from "./layer-panel.js";
+import { onMenuItem, showMenu } from "./menu.js";
+import { prop } from "./dataset.js";
 import catalog from "./catalog.json";
 
+// Per source: its filters (facets) and the records the current search and filters select.
 const explorers = new Map();
 const rendered = new Map();
 let project, active, mapLayers, selected, viewer, loadNumber = 0, returnFocus;
+// One search runs across every source. The list shows one open source and one open layer at a time.
+let searchText = "";
+const ui = { openSource: null, openLayer: null, view: "all", renaming: null, adding: false };
+// Search groups opened beyond their first rows, by layer key.
+const more = new Map();
+// "Show only this": the visibility of every source from before, for "Show all again".
+let solo = null;
 
 function message(id, text) {
   $(id).textContent = text;
@@ -24,13 +40,28 @@ function setBaseNotice(text) {
   baseNotice = text;
   if (!noticeTimer) message("notice", text);
 }
-function transientNotice(text) {
+// A short confirmation, optionally with one action (such as Undo) that stays clickable while it shows.
+function transientNotice(text, action) {
   clearTimeout(noticeTimer);
   message("notice", text);
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "link-button notice-action";
+    button.textContent = action.label;
+    if (action.stamp !== undefined) button.dataset.stamp = action.stamp;
+    button.onclick = () => {
+      clearTimeout(noticeTimer);
+      noticeTimer = undefined;
+      message("notice", baseNotice);
+      action.run();
+    };
+    $("notice").append(" ", button);
+  }
   noticeTimer = setTimeout(() => {
     noticeTimer = undefined;
     message("notice", baseNotice);
-  }, 4000);
+  }, action ? 8000 : 4000);
 }
 let storage, storageReadFailed = false, saveNumber = 0;
 
@@ -53,7 +84,7 @@ async function saveWorkspace() {
     if (attempt === saveNumber) $("storage-recovery").hidden = true;
   } catch {
     if (attempt === saveNumber)
-      storageError("The workspace could not be saved. Try again or export the changes.");
+      storageError("The map could not be saved. Try again or export the changes.");
   }
 }
 
@@ -63,7 +94,7 @@ $("storage-retry").onclick = async () => {
       location.reload();
       return;
     }
-    if (!window.confirm("The saved local copy will be replaced with this workspace. Continue?"))
+    if (!window.confirm("The saved local copy will be replaced with this map. Continue?"))
       return;
   }
   const retry = $("storage-retry");
@@ -75,7 +106,7 @@ $("storage-retry").onclick = async () => {
     storageReadFailed = false;
     await saveWorkspace();
   } catch {
-    storageError("Local storage could not be reached. Try again or export the workspace.");
+    storageError("Local storage could not be reached. Try again or export the map.");
   } finally {
     retry.disabled = false;
   }
@@ -88,18 +119,51 @@ function explorerIsOpen() {
     : !document.body.classList.contains("explorer-collapsed");
 }
 function syncExplorerToggle() {
-  $("browse").setAttribute("aria-expanded", String(explorerIsOpen()));
+  $("toggle-layers").setAttribute("aria-expanded", String(explorerIsOpen()));
 }
+let assistant;
 function explore(open) {
-  if (compactExplorer.matches) document.body.classList.toggle("exploring", open);
-  else document.body.classList.toggle("explorer-collapsed", !open);
+  if (!open) document.querySelector(".layer-options:popover-open")?.hidePopover();
+  if (compactExplorer.matches) {
+    // On a phone the panel, details and assistant share the space above the bar: one at a time. Hiding the
+    // assistant keeps a reply that is still coming.
+    if (open && !document.body.classList.contains("exploring")) {
+      assistant?.hide();
+      sheets.explorer.open();
+    }
+    document.body.classList.toggle("exploring", open);
+  } else document.body.classList.toggle("explorer-collapsed", !open);
   syncExplorerToggle();
 }
+const sheetHandle = id => $(id).querySelector(":scope > .bottom-sheet-handle");
+const sheets = {
+  explorer: bottomSheet($("explorer"), sheetHandle("explorer"), {
+    name: "Layers",
+    compact: compactExplorer,
+    close: () => {
+      explore(false);
+      $("toggle-layers").focus();
+    },
+  }),
+  detail: bottomSheet($("detail"), sheetHandle("detail"), { name: "Details", compact: compactExplorer, close: () => closeDetail(true) }),
+  assistant: bottomSheet($("assistant"), sheetHandle("assistant"), { name: "Assistant", compact: compactExplorer, close: () => $("assistant-close").click() }),
+};
+new MutationObserver(() => {
+  if ($("assistant").hidden || !compactExplorer.matches) return;
+  sheets.assistant.open();
+  if (explorerIsOpen()) explore(false);
+  closeDetail();
+}).observe($("assistant"), { attributes: true, attributeFilter: ["hidden"] });
+// On a phone the Layers toggle joins the bar, so the bottom of the screen has one bar: Layers and Assistant.
+function placePills() {
+  if (compactExplorer.matches) document.querySelector(".shell-dock").prepend($("toggle-layers"));
+  else document.querySelector(".panel-toggles").append($("toggle-layers"));
+}
+compactExplorer.addEventListener("change", placePills);
+placePills();
 compactExplorer.addEventListener("change", syncExplorerToggle);
 syncExplorerToggle();
-$("layer-panel").addEventListener("toggle", () => {
-  $("toggle-layers").setAttribute("aria-expanded", String($("layer-panel").matches(":popover-open")));
-});
+$("panel-list").addEventListener("scroll", placeOptions, { passive: true });
 // Map padding that keeps fitted features out from under the floating panels and dock.
 function overlayPadding() {
   const map = $("map").getBoundingClientRect();
@@ -107,21 +171,13 @@ function overlayPadding() {
   const visible = node => node && !node.hidden && node.getClientRects().length && getComputedStyle(node).display !== "none";
   const dock = document.querySelector(".shell-dock");
   if (visible(dock)) pad.bottom = Math.max(pad.bottom, map.bottom - dock.getBoundingClientRect().top + 16);
-  const rail = document.querySelector(".map-panel-actions");
-  if (visible(rail)) pad.bottom = Math.max(pad.bottom, map.bottom - rail.getBoundingClientRect().top + 12);
-  for (const panel of [$("explorer"), $("layer-panel")]) {
+  for (const panel of [$("explorer")]) {
     if (!visible(panel) || compactExplorer.matches) continue;
     pad.left = Math.max(pad.left, panel.getBoundingClientRect().right - map.left + 24);
   }
-  const assistant = $("assistant");
-  if (visible(assistant)) {
-    const rect = assistant.getBoundingClientRect();
-    if (compactExplorer.matches) pad.bottom = Math.max(pad.bottom, map.bottom - rect.top + 16);
-    else pad.right = Math.max(pad.right, map.right - rect.left + 24);
-  }
-  const detail = $("detail");
-  if (visible(detail)) {
-    const rect = detail.getBoundingClientRect();
+  for (const side of [$("assistant"), $("detail"), $("studio")]) {
+    if (!visible(side) || (side === $("studio") && !side.open)) continue;
+    const rect = side.getBoundingClientRect();
     if (compactExplorer.matches) pad.bottom = Math.max(pad.bottom, map.bottom - rect.top + 16);
     else pad.right = Math.max(pad.right, map.right - rect.left + 24);
   }
@@ -144,12 +200,15 @@ function closeDetail(restore = false) {
   $("detail").hidden = true;
   if (restore && returnFocus?.isConnected) returnFocus.focus();
 }
-function pick(f, focus = false) {
+function pick(f, source, focus = false) {
   if (!f) return;
+  $("map-tip").hidden = true;
   returnFocus = document.activeElement;
   selected = f;
+  active = source;
   if (compactExplorer.matches) explore(false);
-  details(active.dataset, f);
+  details(source.dataset, f);
+  if (compactExplorer.matches) sheets.detail.open();
   viewer?.select(f);
   if (focus) fitFeatures([f], 250);
   $("close").focus({ preventScroll: true });
@@ -163,21 +222,26 @@ function renderLayers(project) {
   return stackedLayers(project).map(({ layer, key }) => ({ ...layer, id: key }));
 }
 
-function querySource(source) {
+function stateOf(source) {
   let state = explorers.get(source.id);
   if (!state) {
-    state = { search: "", facets: new Map() };
+    state = { facets: new Map() };
     explorers.set(source.id, state);
   }
-  state.selection = select(source.dataset, queryLayers(source), state.facets, state.search, { hideEstimates: source.showEstimates === false });
+  return state;
 }
+function querySource(source) {
+  const state = stateOf(source);
+  state.selection = select(source.dataset, queryLayers(source), state.facets, searchText, { hideEstimates: source.showEstimates === false });
+}
+const allResults = () => project.sources.flatMap(source => stateOf(source).selection?.result ?? []);
 
 function renderMap() {
   rendered.clear();
   const multiple = project.sources.length > 1;
   const collections = new Map();
   for (const source of project.sources) {
-    const { selection } = explorers.get(source.id);
+    const { selection } = stateOf(source);
     for (const feature of selection.result) {
       const key = String(feature.id);
       rendered.set(multiple ? JSON.stringify([source.id, key]) : key, { source, feature });
@@ -192,102 +256,134 @@ function renderMap() {
     }
   }
   viewer.update(mapLayers, collections);
+  // An open review keeps its preview on top of what changed.
+  editor.refreshPreview();
 }
 
-function renderResults() {
-  const state = explorers.get(active.id);
-  const { result } = state.selection;
-  const hasQuery = Boolean(state.search.trim() || state.facets.size);
-  if (selected && !result.includes(selected)) closeDetail();
-  results(active.dataset, result, feature => pick(feature, true), queryLayers(active));
-  $("fit").disabled = !result.length;
-  $("fit-workspace").disabled = !project.sources.some(source => explorers.get(source.id).selection.result.length);
-  $("clear-explorer").hidden = !hasQuery || !!result.length || active.visible === false;
+// The list is drawn again after a change; focus goes back to the same control (by its data-focus key) once any
+// open options popover has been reopened.
+function focusKey() {
+  const node = document.activeElement;
+  if (!node || !(($("explorer").contains(node)) || node.closest(".layer-options, #source-menu"))) return null;
+  return node.dataset.focus ?? (node.id ? "#" + node.id : null);
+}
+function restoreFocus(key) {
+  if (!key) return;
+  queueMicrotask(() => {
+    const current = document.activeElement;
+    if (current && current !== document.body && current.isConnected) return;
+    const target = key.startsWith("#") ? $(key.slice(1)) : document.querySelector(`[data-focus="${CSS.escape(key)}"]`);
+    target?.focus({ preventScroll: true });
+  });
+}
+
+function renderPanel() {
+  const list = $("panel-list");
+  const scroll = list.scrollTop;
+  const focus = focusKey();
+  const empty = !project.sources.length;
+  $("explorer").classList.toggle("is-empty", empty);
+  $("panel-head").hidden = $("panel-foot").hidden = empty;
+  $("empty-workspace").hidden = $("empty-open").hidden = !empty;
+  $("add-data-panel").hidden = !(empty || ui.adding);
+  $("add-data").setAttribute("aria-expanded", String(ui.adding && !empty));
+  $("search").disabled = empty;
+  editor.importModes(project);
+  const counts = {
+    all: project.sources.length,
+    visible: project.sources.filter(sourceVisible).length,
+    filtered: project.sources.filter(source => stateOf(source).facets.size).length,
+  };
+  for (const [view, count] of Object.entries(counts)) $("count-" + view).textContent = count.toLocaleString("en");
+  for (const button of document.querySelectorAll(".list-view")) button.setAttribute("aria-pressed", String(button.dataset.view === ui.view));
+  const filtered = sourceOrder(project).filter(source => stateOf(source).facets.size);
+  const filters = filtered.reduce((sum, source) => sum + stateOf(source).facets.size, 0);
+  $("filter-strip").hidden = !filters;
+  $("filter-strip-text").textContent = filters
+    ? `${filters} ${filters === 1 ? "filter" : "filters"} on · ${filtered.map(source => source.dataset.title).join(", ")}`
+    : "";
+  const soloSource = solo && project.sources.find(source => source.id === solo.sourceId);
+  $("solo-strip").hidden = !soloSource;
+  $("solo-strip-text").textContent = soloSource ? `Showing only ${soloSource.dataset.title}` : "";
+  const searching = !empty && Boolean(searchText.trim());
+  $("layers").hidden = searching || empty;
+  $("search-results").hidden = !searching;
   let guidance = "";
-  if (!result.length) {
-    if (active.visible === false) guidance = "This source is hidden. You can show it from the Layers menu.";
-    else if (!active.dataset.data.features.length) guidance = "No locations to show on the map. Review the records in Data and layers.";
-    else if (hasQuery) guidance = "No results match the search and filters.";
-    else guidance = "No results in the visible layers. Check the layer settings.";
+  // Only the list on show stays in the page, so ids such as #filters and #fit are never doubled.
+  $(searching ? "layers" : "search-results").replaceChildren();
+  if (searching) {
+    const found = renderSearch({ project, explorers, search: searchText, more }, panelActions);
+    if (!found.layers && !found.records) guidance = `No layers or records match “${searchText.trim()}”.`;
+  } else if (!empty) {
+    if (!renderSources({ project, explorers, ui }, panelActions))
+      guidance = ui.view === "visible" ? "No source is visible on the map." : "No filters are on.";
+  } else {
+    $("layers").replaceChildren();
+    $("search-results").replaceChildren();
   }
   message("no-results", guidance);
+  $("clear-explorer").hidden = !(searching && guidance);
+  const shown = allResults().length;
+  const total = project.sources.reduce((sum, source) => sum + source.dataset.data.features.length, 0);
+  $("count").textContent = `${shown.toLocaleString("en")} / ${total.toLocaleString("en")}`;
+  $("fit-workspace").hidden = empty;
+  $("fit-workspace").disabled = !shown;
+  if (selected && !allResults().includes(selected)) closeDetail();
+  list.scrollTop = scroll;
+  restoreFocus(focus);
 }
 
 function refresh() {
-  if (explorers.get(active.id).search.trim()) $("results").open = true;
-  querySource(active);
+  project.sources.forEach(querySource);
   renderMap();
-  renderResults();
+  renderPanel();
 }
 
-function rememberViewport() {
-  const state = explorers.get(active?.id);
-  if (state) state.viewport = viewer.captureViewport();
-}
-
-function activateSource(source, restoreViewport) {
-  if (!source || source === active) return;
-  rememberViewport();
-  active = source;
-  showSource();
-  const { viewport } = explorers.get(source.id);
-  if (restoreViewport && viewport !== undefined) viewer.restoreViewport(viewport);
-  saveWorkspace();
-}
-
-function applyProject(next, source = next.sources.find(item => item.id === active?.id) ?? next.sources[0]) {
-  if (source?.id !== active?.id) rememberViewport();
+function applyProject(next) {
   project = next;
-  active = source;
+  styleBase = null;
+  active = next.sources.find(item => item.id === active?.id) ?? next.sources[0];
+  if (!next.sources.some(source => source.id === ui.openSource)) ui.openSource = ui.openLayer = null;
+  if (ui.renaming && !next.sources.some(source => source.id === ui.renaming)) ui.renaming = null;
+  if (solo && !next.sources.some(source => source.id === solo.sourceId)) solo = null;
   mapLayers = renderLayers(next);
-  layerControls(next, setSourceVisibility, setLayerVisibility, setGroupVisibility, removeEstimates, setEstimateVisibility);
-  workspaceLegend(next);
-  const menu = $("active-source");
-  const multiple = next.sources.length > 1;
-  menu.replaceChildren(...next.sources.map(item => new Option(item.dataset.title, item.id)));
-  $("source-picker").hidden = !multiple;
-  $("workspace-meta").hidden = !multiple;
-  $("workspace-meta").textContent = multiple ? `Workspace · ${next.sources.length} sources` : "";
-  $("search").disabled = $("fit").disabled = $("toggle-layers").disabled = !source;
-  $("search").hidden = !source;
-  $("empty-workspace").hidden = !!source;
-  $("results").hidden = !source;
-  $("fit-workspace").hidden = !multiple;
+  showWorkspaceName();
   $("export").disabled = !next.sources.length;
   message("error", "");
-  // Preserve the explorer and viewport for undo, but release removed sources' query results.
+  // Keep the filters of removed sources for Undo, but release their query results.
   for (const state of explorers.values()) state.selection = undefined;
   for (const item of next.sources) querySource(item);
   renderMap();
-  if (source) {
-    showSource();
-    return;
-  }
-  closeDetail();
-  message("no-results", "");
-  $("clear-explorer").hidden = true;
-  $("search").value = "";
-  $("title").textContent = "Empty workspace";
-  document.title = "maptory";
-  $("source").textContent = "";
-  $("source").removeAttribute("href");
-  for (const id of ["layers", "groups", "filters", "legend", "list", "count"])
-    $(id).replaceChildren();
+  renderPanel();
+  if (!next.sources.length) closeDetail();
 }
 
-function commitProject(next, source, fit = false) {
-  const wasEmpty = !active;
-  applyProject(next, source);
-  if (fit || (wasEmpty && active && explorers.get(active.id).viewport === undefined)) fitResults();
+function undoAction() {
+  const stamp = editor.undoStamp();
+  return { label: "Undo", stamp, run: () => {
+    if (editor.undoStamp() === stamp) $("undo-studio").click();
+  } };
+}
+// After an Undo point is set, call commitProject: its notice offers Undo for exactly that step.
+function commitProject(next, { fit = false, quiet = false } = {}) {
+  const wasEmpty = !project?.sources.length;
+  const before = new Set(project?.sources.map(item => item.id));
+  applyProject(next);
+  // Sources added to the map: say so and bring them into view. An opened file (fit) replaces the map instead.
+  const added = fit || quiet ? [] : next.sources.filter(item => !before.has(item.id));
+  if (added.length) {
+    const features = added.flatMap(item => stateOf(item).selection.result);
+    if (features.length) fitFeatures(features, wasEmpty ? 0 : 250);
+    const records = added.reduce((sum, item) => sum + item.dataset.data.features.length, 0);
+    const names = added.length === 1 ? added[0].dataset.title : `${added.length} sources`;
+    transientNotice(`Added ${names} · ${records.toLocaleString("en")} ${records === 1 ? "record" : "records"} on the map.`, undoAction());
+  } else if (fit) fitResults();
   saveWorkspace();
 }
 
-$("active-source").onchange = e => activateSource(
-  project.sources.find(source => source.id === e.target.value), true,
-);
-
 function preview(draft) {
   if (!draft) {
+    mapLayers = renderLayers(project);
     renderMap();
     return;
   }
@@ -295,53 +391,65 @@ function preview(draft) {
   for (const source of draft.sources) {
     const { dataset } = source;
     const state = explorers.get(source.id);
-    const items = select(dataset, queryLayers(source), state?.facets ?? new Map(), state?.search ?? "", { hideEstimates: source.showEstimates === false });
+    const items = select(dataset, queryLayers(source), state?.facets ?? new Map(), searchText, { hideEstimates: source.showEstimates === false });
     for (const layer of dataset.layers) {
       collections.set(layerKey(source, layer), items.collections.get(layer.id) ?? []);
     }
   }
   viewer.update(renderLayers(draft), collections);
 }
-const editor = initEditor(() => project, commitProject, preview);
+const editor = initEditor(() => project, (next, { undo = false } = {}) => commitProject(next, { quiet: undo }), preview);
+// A notice's Undo belongs to its own step: once a later change sets a new Undo point, the old button goes away.
+editor.onUndoChange(stamp => {
+  for (const button of document.querySelectorAll("#notice .notice-action[data-stamp]"))
+    if (Number(button.dataset.stamp) !== stamp) button.remove();
+});
 const setUndo = editor.setUndo;
-initAssistant({
+assistant = initAssistant({
   context: () => {
-    const state = active && explorers.get(active.id);
-    return { project, active, state, shown: state?.selection?.result.length ?? 0 };
+    const state = active && { search: searchText, facets: stateOf(active).facets };
+    return { project, active, state, shown: active ? stateOf(active).selection?.result.length ?? 0 : 0 };
   },
   applyView: applyAssistantView,
   reviewProposal: packet => editor.review(packet),
   reviewMapping: mapping => editor.reviewMapping(mapping),
   reviewRepair: repair => editor.reviewRepair(repair),
 });
+function resetView() {
+  explorers.clear();
+  searchText = "";
+  $("search").value = "";
+  more.clear();
+  solo = null;
+  Object.assign(ui, { openSource: null, openLayer: null, view: "all", renaming: null, adding: false });
+}
 function openFile(raw) {
   const next = raw.format === "maptory-workspace" ? checkWorkspace(raw) : workspace([raw]);
   const previous = project?.sources.length ? project : null;
-  explorers.clear();
-  commitProject(next, next.sources[0], true);
-  // Replacing a non-empty workspace stays reversible through the same undo as Studio.
+  resetView();
+  // Replacing a map stays reversible through the same Undo.
   setUndo(previous);
-  if (previous) transientNotice("Workspace opened. Use Undo to go back to the previous one.");
+  commitProject(next, { fit: true });
+  if (previous) transientNotice("Map opened. Undo brings back the previous map.", undoAction());
+}
+function newMap() {
+  if (!project.sources.length) return;
+  const previous = project;
+  resetView();
+  setUndo(previous);
+  commitProject(workspace([]), { quiet: true });
+  transientNotice("New map. Undo brings back the previous one.", undoAction());
+  explore(true);
 }
 
-function showSource() {
-  const { dataset } = active;
-  const { facets, search } = explorers.get(active.id);
-  closeDetail();
-  $("active-source").value = active.id;
-  $("search").value = search;
-  const scoped = project.sources.length > 1;
-  $("search").placeholder = scoped ? `Search "${dataset.title}"…` : "Search the data…";
-  $("search-label").textContent = scoped ? `${dataset.title}: search` : "Search the data";
-  $("title").textContent = dataset.title;
-  $("title").title = dataset.title;
-  document.title = dataset.title + " · maptory";
-  const src = $("source");
-  src.textContent = dataset.source ? "Source · " + dataset.source.title : "";
-  if (dataset.source) src.href = dataset.source.url;
-  else src.removeAttribute("href");
-  controls(dataset, facets, refresh);
-  renderResults();
+function showWorkspaceName() {
+  const name = workspaceTitle(project);
+  $("workspace-name-text").textContent = name;
+  $("workspace-name").title = name;
+  // Both stay disabled in the page until the first map has loaded.
+  $("workspace-name").disabled = $("add-data").disabled = false;
+  $("map-rename").disabled = $("map-new").disabled = $("map-proposal").disabled = !project.sources.length;
+  document.title = project.sources.length ? name + " · maptory" : "maptory";
 }
 
 function editSource(sourceId, edit) {
@@ -352,11 +460,12 @@ function editSource(sourceId, edit) {
     sources: project.sources.map(item => item === previous ? source : item),
     revision: project.revision + 1,
   };
+  styleBase = null;
   if (active === previous) active = source;
+  mapLayers = renderLayers(project);
   querySource(source);
   renderMap();
-  workspaceLegend(project);
-  renderResults();
+  renderPanel();
   saveWorkspace();
 }
 
@@ -370,9 +479,9 @@ function removeEstimates(sourceId) {
   const source = project.sources.find(item => item.id === sourceId);
   if (!source?.dataset.metadata?.assistantEstimates?.length) return;
   const next = replaceDataset(project, sourceId, withoutEstimates(source.dataset));
-  commitProject(next, next.sources.find(item => item.id === active?.id) ?? next.sources[0]);
   setUndo(previous);
-  transientNotice(`${source.dataset.title}: estimated locations removed. Use Undo to go back.`);
+  commitProject(next);
+  transientNotice(`${source.dataset.title}: estimated locations removed.`, undoAction());
 }
 
 function setEstimateVisibility(sourceId, visible) {
@@ -389,8 +498,19 @@ function setLayerVisibility(sourceId, layerId, visible) {
   }));
 }
 
+// Sources switched on or off together (a group, "Show only this"): one save, one redraw.
+function setVisibilities(next) {
+  project = { ...next, revision: project.revision + 1 };
+  styleBase = null;
+  active = project.sources.find(source => source.id === active?.id) ?? active;
+  mapLayers = renderLayers(project);
+  project.sources.forEach(querySource);
+  renderMap();
+  renderPanel();
+  saveWorkspace();
+}
 function setGroupVisibility(group, visible) {
-  project = {
+  setVisibilities({
     ...project,
     sources: project.sources.map(source => source.dataset.layers.some(layer => layer.group === group) ? {
       ...source,
@@ -399,88 +519,420 @@ function setGroupVisibility(group, visible) {
         layers: source.dataset.layers.map(layer => layer.group === group ? { ...layer, visible } : layer),
       },
     } : source),
-    revision: project.revision + 1,
+  });
+}
+function showOnly(sourceId) {
+  const previous = project;
+  const restore = solo?.restore ?? new Map(project.sources.map(source => [source.id, source.visible !== false]));
+  solo = { sourceId, restore };
+  setUndo(previous);
+  setVisibilities({ ...project, sources: project.sources.map(source => ({ ...source, visible: source.id === sourceId })) });
+  ui.openSource = sourceId;
+  renderPanel();
+}
+function showAllAgain() {
+  if (!solo) return;
+  const previous = project;
+  const { restore } = solo;
+  solo = null;
+  setUndo(previous);
+  setVisibilities({ ...project, sources: project.sources.map(source => ({ ...source, visible: restore.get(source.id) ?? true })) });
+  $("search").focus();
+}
+
+// Live styling from the layer options. A drag previews without saving; letting go saves, and Undo returns to the
+// style from before the drag. Any other change in between starts a new Undo point.
+let styleBase = null;
+function restyleLayer(sourceId, layerId, style, final, { legend = false } = {}) {
+  if (!styleBase) styleBase = project;
+  const previous = project.sources.find(source => source.id === sourceId);
+  const source = {
+    ...previous,
+    dataset: {
+      ...previous.dataset,
+      layers: previous.dataset.layers.map(layer => layer.id === layerId ? { ...layer, style } : layer),
+    },
   };
-  active = project.sources.find(source => source.id === active?.id) ?? active;
-  for (const source of project.sources) querySource(source);
+  // The package's hand-made legend describes its original colours; a colour change takes over with a generated one.
+  if (legend && final) delete source.dataset.legend;
+  project = { ...project, sources: project.sources.map(item => item === previous ? source : item), revision: project.revision + 1 };
+  if (active === previous) active = source;
+  mapLayers = renderLayers(project);
+  querySource(source);
   renderMap();
-  layerControls(project, setSourceVisibility, setLayerVisibility, setGroupVisibility, removeEstimates, setEstimateVisibility);
-  workspaceLegend(project);
-  renderResults();
+  if (!final) return;
+  const base = styleBase;
+  styleBase = null;
+  setUndo(base);
+  renderPanel();
   saveWorkspace();
 }
+function zoomTo(sourceId, layerId) {
+  const source = project.sources.find(item => item.id === sourceId);
+  const { selection } = stateOf(source);
+  const features = layerId ? selection.collections.get(layerId) ?? [] : selection.result;
+  if (!features.length) {
+    transientNotice(`Nothing to show from ${source.dataset.title}: it is hidden or no records match.`);
+    return;
+  }
+  if (compactExplorer.matches) explore(false);
+  fitFeatures(features, 250);
+}
+function moveStack(sourceId, layerId, step) {
+  const source = project.sources.find(item => item.id === sourceId);
+  const layer = source.dataset.layers.find(item => item.id === layerId);
+  const key = layerKey(source, layer);
+  const next = moveLayer(project, key, step);
+  if (next === project) {
+    transientNotice(`${layer.label} is already drawn ${step > 0 ? "on top" : "at the bottom"}.`);
+    return;
+  }
+  setUndo(project);
+  commitProject(next, { quiet: true });
+  const stack = stackedLayers(next);
+  const index = stack.findIndex(entry => entry.key === key);
+  const neighbour = stack[index - step]?.layer;
+  transientNotice(neighbour ? `${layer.label} is now drawn ${step > 0 ? "above" : "below"} ${neighbour.label}.` : `${layer.label} moved.`, undoAction());
+}
+function moveSourceTo(sourceId, index) {
+  const source = project.sources.find(item => item.id === sourceId);
+  const next = moveSource(project, sourceId, index);
+  if (next === project) return;
+  setUndo(project);
+  commitProject(next, { quiet: true });
+  const list = sourceOrder(next);
+  const below = list[list.findIndex(item => item.id === sourceId) + 1];
+  transientNotice(below ? `${source.dataset.title} is now drawn above ${below.dataset.title}.` : `${source.dataset.title} is now drawn at the bottom.`, undoAction());
+}
+function removeWorkspaceSource(sourceId) {
+  const previous = project;
+  const source = project.sources.find(item => item.id === sourceId);
+  const next = removeSource(project, sourceId);
+  setUndo(previous);
+  commitProject(next);
+  transientNotice(`Removed ${source.dataset.title}.`, undoAction());
+  (next.sources.length ? $("search") : $("toggle-layers")).focus();
+}
+function finishRename(sourceId, value, save) {
+  ui.renaming = null;
+  const next = save ? renameSource(project, sourceId, value) : project;
+  if (next === project) {
+    renderPanel();
+  } else {
+    setUndo(project);
+    commitProject(next, { quiet: true });
+    transientNotice(`Renamed to ${next.sources.find(item => item.id === sourceId).dataset.title}.`, undoAction());
+  }
+  document.querySelector(`[data-focus="${CSS.escape("open|" + sourceId)}"]`)?.focus();
+}
+function scrollToItem(selector) {
+  if (!explorerIsOpen()) return;
+  queueMicrotask(() => document.querySelector(selector)?.scrollIntoView({ block: "nearest" }));
+}
+const panelActions = {
+  setSourceVisibility, setLayerVisibility, setGroupVisibility, removeEstimates, setEstimateVisibility,
+  restyle: restyleLayer,
+  zoomTo,
+  move: moveStack,
+  removeSource: removeWorkspaceSource,
+  stack: stackedLayers,
+  sourceOrder,
+  key: layerKey,
+  palette: paletteColor,
+  queryLayers,
+  refresh,
+  openSource(sourceId) {
+    ui.openSource = sourceId;
+    if (!sourceId || (ui.openLayer && JSON.parse(ui.openLayer)[0] !== sourceId)) ui.openLayer = null;
+    if (sourceId) active = project.sources.find(source => source.id === sourceId) ?? active;
+    renderPanel();
+  },
+  openLayer(key, { filters = false } = {}) {
+    ui.openLayer = key;
+    if (key) {
+      ui.openSource = JSON.parse(key)[0];
+      active = project.sources.find(source => source.id === ui.openSource) ?? active;
+    }
+    renderPanel();
+    if (filters) queueMicrotask(() => document.querySelector(".layer-body select, .layer-body #groups input")?.focus());
+  },
+  clearFacet(sourceId, field) {
+    explorers.get(sourceId)?.facets.delete(field);
+    refresh();
+  },
+  solo: showOnly,
+  reviewSource: sourceId => editor.reviewSource(sourceId),
+  moveSource: (sourceId, step) => moveSourceTo(sourceId, sourceOrder(project).findIndex(source => source.id === sourceId) + step),
+  moveSourceTo,
+  renameSource(sourceId) {
+    ui.renaming = sourceId;
+    renderPanel();
+    const input = document.querySelector(".source-rename");
+    input?.focus();
+    input?.select();
+  },
+  finishRename,
+  // From a search result back to the list, with that layer open.
+  reveal(sourceId, key) {
+    searchText = "";
+    $("search").value = "";
+    more.clear();
+    if (!inView(project.sources.find(source => source.id === sourceId), ui.view, explorers)) ui.view = "all";
+    ui.openSource = sourceId;
+    ui.openLayer = key;
+    refresh();
+    scrollToItem(`.layer-item[data-layer="${CSS.escape(key)}"]`);
+    document.querySelector(`[data-focus="${CSS.escape("open|" + key)}"]`)?.focus();
+  },
+  pick: (feature, source) => pick(feature, source, true),
+  // More rows of one group; focus moves to the first new row.
+  showMore(key, shown) {
+    more.set(key, shown + 20);
+    renderPanel();
+    document.querySelector(`[data-focus="${CSS.escape(`result|${key}|${shown}`)}"]`)?.focus();
+  },
+  fitResults: () => {
+    if (compactExplorer.matches) explore(false);
+    fitResults(250);
+  },
+};
+
+// The map's name sits at the top. It opens a menu: Rename, New map, Open and Export the map file.
+function editWorkspaceName() {
+  const input = $("workspace-name-input");
+  input.value = project.title ?? workspaceTitle(project);
+  $("workspace-name").hidden = true;
+  input.hidden = false;
+  input.focus();
+  input.select();
+}
+function finishWorkspaceName(save) {
+  const input = $("workspace-name-input");
+  if (input.hidden) return;
+  input.hidden = true;
+  $("workspace-name").hidden = false;
+  const value = input.value.replace(/\s+/g, " ").trim();
+  if (save && value !== (project.title ?? workspaceTitle(project))) {
+    const previous = project;
+    // Typing the default name back keeps the map without a title of its own.
+    project = retitle(project, value && value !== workspaceTitle({ ...project, title: undefined }) ? value : "");
+    setUndo(previous);
+    showWorkspaceName();
+    saveWorkspace();
+    transientNotice(project.title ? `Map renamed to ${project.title}.` : "Map name reset.", undoAction());
+  }
+  $("workspace-name").focus();
+}
+$("workspace-name").onclick = () => showMenu($("map-menu"), $("workspace-name"));
+onMenuItem($("map-rename"), editWorkspaceName);
+onMenuItem($("map-new"), newMap);
+onMenuItem($("open"), () => requestOpen());
+onMenuItem($("export"), () => exportWorkspace());
+onMenuItem($("map-proposal"), () => editor.openProposalFile());
+$("workspace-name-input").onkeydown = event => {
+  if (event.key === "Enter") { event.preventDefault(); finishWorkspaceName(true); }
+  else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishWorkspaceName(false); }
+};
+$("workspace-name-input").onblur = () => finishWorkspaceName(true);
 
 function pickMapRecord(key) {
   const hit = rendered.get(key);
   if (!hit) return;
-  const switched = hit.source !== active;
-  activateSource(hit.source, false);
-  if (switched) transientNotice(`Searched source: ${hit.source.dataset.title}`);
-  pick(hit.feature);
+  // The list follows the map: the picked record's source and layer open, and the list scrolls to them.
+  const layer = resultLayer(hit.source.dataset, hit.feature, queryLayers(hit.source));
+  // During a search the results stay; the list shows the record's place once the search is cleared.
+  if (!inView(hit.source, ui.view, explorers)) ui.view = "all";
+  ui.openSource = hit.source.id;
+  ui.openLayer = layer ? layerKey(hit.source, layer) : null;
+  if (!searchText.trim()) {
+    renderPanel();
+    if (layer) scrollToItem(`.layer-item[data-layer="${CSS.escape(ui.openLayer)}"]`);
+  }
+  pick(hit.feature, hit.source);
+  // Keep the picked record in view beside the details card.
+  viewer.reveal([hit.feature], overlayPadding());
+}
+
+function recordTitle(dataset, feature) {
+  return String(prop(feature.properties, dataset.details.titleField) || feature.id);
+}
+
+// Several records under one click: list them in the details card and let the owner choose.
+function pickMapRecords(keys) {
+  const hits = keys.map(key => [key, rendered.get(key)]).filter(([, hit]) => hit);
+  if (hits.length < 2) {
+    if (hits.length) pickMapRecord(hits[0][0]);
+    return;
+  }
+  closeDetail();
+  returnFocus = document.activeElement;
+  if (compactExplorer.matches) explore(false);
+  $("detail-title").textContent = `${hits.length} records here`;
+  const list = document.createElement("div");
+  list.className = "pick-list";
+  for (const [key, { source, feature }] of hits) {
+    const { dataset } = source;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "result";
+    const title = document.createElement("span");
+    title.className = "result-title";
+    title.textContent = recordTitle(dataset, feature);
+    button.append(title);
+    const layer = resultLayer(dataset, feature, queryLayers(source));
+    const meta = document.createElement("span");
+    meta.className = "result-meta";
+    const dot = document.createElement("span");
+    dot.className = "result-dot";
+    dot.setAttribute("aria-hidden", "true");
+    if (layer) dot.style.setProperty("--swatch", symbolColor(feature, layer.style));
+    meta.append(dot, [layer?.label, project.sources.length > 1 ? dataset.title : ""].filter(Boolean).join(" · "));
+    button.append(meta);
+    button.onclick = () => pickMapRecord(key);
+    list.append(button);
+  }
+  $("fields").replaceChildren(list);
+  $("detail").hidden = false;
+  if (compactExplorer.matches) sheets.detail.open();
+  list.querySelector("button").focus({ preventScroll: true });
+}
+
+// A tooltip with the record title under a mouse pointer (not shown for touch).
+function hoverRecords(keys, point) {
+  const tip = $("map-tip");
+  const hits = keys.map(key => rendered.get(key)).filter(Boolean);
+  if (!hits.length || !point) {
+    tip.hidden = true;
+    return;
+  }
+  const [{ source, feature }] = hits;
+  tip.textContent = recordTitle(source.dataset, feature) + (hits.length > 1 ? ` · +${hits.length - 1} more` : "");
+  tip.hidden = false;
+  const box = $("map").getBoundingClientRect(), size = tip.getBoundingClientRect();
+  tip.style.left = Math.min(point.x + 14, box.width - size.width - 8) + "px";
+  tip.style.top = (point.y + 18 + size.height > box.height ? point.y - size.height - 10 : point.y + 18) + "px";
 }
 
 function fitResults(duration = 0) {
-  if (active) fitFeatures(explorers.get(active.id).selection.result, duration);
+  if (!project.sources.length) return;
+  fitFeatures(allResults(), duration);
 }
 
-// Assistant view actions go through the same explorer state as typing a search or choosing a filter.
+// Assistant view actions go through the same state as typing a search or choosing a filter.
 function setExplorerState(source, search, facets) {
-  const state = explorers.get(source.id);
-  state.search = search;
+  searchText = search;
+  $("search").value = search;
+  more.clear();
+  const state = stateOf(source);
   state.facets.clear();
   for (const [field, set] of facets) state.facets.set(field, new Set(set));
-  querySource(source);
-  renderMap();
-  if (source === active) showSource();
-  else activateSource(source, false);
-  if (search.trim()) $("results").open = true;
+  active = source;
+  if (!search.trim()) ui.openSource = source.id;
+  refresh();
 }
 function applyAssistantView(view) {
   const source = project.sources.find(item => item.id === view.sourceId);
-  const state = explorers.get(source.id);
-  const before = { activeId: active.id, sourceId: source.id, search: state.search, facets: new Map(state.facets) };
-  setExplorerState(source, view.search ?? state.search, view.facets ?? state.facets);
+  const state = stateOf(source);
+  const before = { activeId: active.id, sourceId: source.id, search: searchText, facets: new Map(state.facets) };
+  setExplorerState(source, view.search ?? searchText, view.facets ?? state.facets);
   if (view.fit) fitResults(250);
   return () => {
     // A removed source has no view to return to.
     const target = project.sources.find(item => item.id === before.sourceId);
     if (!target) return false;
     setExplorerState(target, before.search, before.facets);
-    const back = project.sources.find(item => item.id === before.activeId);
-    if (back && back !== active) activateSource(back, false);
+    active = project.sources.find(item => item.id === before.activeId) ?? active;
     return true;
   };
 }
 
+// The theme follows the system until the owner picks one; the choice is remembered in this browser.
+const THEME_KEY = "maptory.theme";
+function storedTheme() {
+  try { return localStorage.getItem(THEME_KEY); } catch { return null; }
+}
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  $("theme").setAttribute("aria-pressed", String(dark));
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#121214" : "#faf8f4";
+}
+const startDark = storedTheme() ? storedTheme() === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+applyTheme(startDark);
+// Map, satellite or hybrid, apart from the theme; remembered in this browser.
+const BASEMAP_KEY = "maptory.basemap";
+const BASEMAP_LABELS = { map: "Map", satellite: "Satellite", hybrid: "Hybrid" };
+function storedBasemap() {
+  try { return localStorage.getItem(BASEMAP_KEY); } catch { return null; }
+}
+function showBasemap(basemap) {
+  $("basemap").ariaLabel = "Basemap: " + BASEMAP_LABELS[basemap];
+  for (const item of $("basemap-menu").querySelectorAll("[data-basemap]"))
+    item.setAttribute("aria-checked", String(item.dataset.basemap === basemap));
+}
+const startBasemap = BASEMAP_LABELS[storedBasemap()] ? storedBasemap() : "map";
+showBasemap(startBasemap);
 try {
-  viewer = new ViewerMap($("map"), pickMapRecord, setBaseNotice);
+  viewer = new ViewerMap($("map"), pickMapRecord, setBaseNotice, {
+    dark: startDark,
+    basemap: startBasemap,
+    onReady: () => { $("map-loading").hidden = true; },
+    onPickMany: pickMapRecords,
+    onHover: hoverRecords,
+  });
+  // Undo and the theme switch sit with the zoom buttons, so they move with them when a side panel opens.
+  const tools = document.querySelector(".map-tools");
+  tools.classList.add("maplibregl-ctrl", "maplibregl-ctrl-group");
+  viewer.map.addControl({ onAdd: () => tools, onRemove: () => {} }, "top-right");
 } catch (error) {
   console.error("maptory: MapLibre initialization failed", error);
   viewer = new FallbackMap($("map"), pickMapRecord);
+  // The basic view draws no basemap, so there is nothing to switch.
+  $("basemap").hidden = true;
+  $("map-loading").hidden = true;
   // Technical detail stays in the console; the notice explains the consequence.
   setBaseNotice("Basic map view · WebGL is not available in this browser; the data is drawn in a simple view.");
 }
 
-for (const { title, path } of catalog.examples) {
+// Example maps always join the map as more layers, whether it is empty or not; Undo takes them off again.
+function addExample(raw) {
+  const datasets = raw.format === "maptory-workspace" ? checkWorkspace(structuredClone(raw)).sources.map(source => source.dataset) : [raw];
+  const next = addSources(project, structuredClone(datasets));
+  setUndo(project);
+  ui.adding = false;
+  commitProject(next);
+  if (!explorerIsOpen() && !compactExplorer.matches) explore(true);
+}
+function exampleButton({ title, path }) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = title;
   button.onclick = async () => {
-    const emptyWorkspace = project;
-    if (!emptyWorkspace || emptyWorkspace.sources.length) return;
+    const before = project;
     const request = ++loadNumber;
-    const current = () => request === loadNumber && project === emptyWorkspace;
+    const current = () => request === loadNumber && project === before;
+    // A slow download shows on the button itself, so the click never looks ignored.
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.dataset.loading = "Loading…";
     try {
       const response = await fetch(path);
-      if (!response.ok) throw Error("The example map could not be loaded.");
+      if (!response.ok) throw Error("The example map couldn't be loaded. Check the connection and try again.");
       const raw = await response.json();
-      if (current()) openFile(raw);
+      if (current()) {
+        addExample(raw);
+        $("search").focus();
+      }
     } catch (error) {
       if (current()) message("error", error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      delete button.dataset.loading;
     }
   };
-  $("example-maps").append(button);
+  return button;
 }
+for (const example of catalog.examples) $("example-maps").append(exampleButton(example));
 
 function requestOpen() {
   if (!project?.sources.length) {
@@ -489,12 +941,16 @@ function requestOpen() {
   }
   $("open-confirm").showModal();
 }
-$("open").onclick = requestOpen;
 $("empty-open").onclick = requestOpen;
 $("open-cancel").onclick = () => $("open-confirm").close();
 $("open-export").onclick = () => exportWorkspace();
 $("open-replace").onclick = () => {
   $("open-confirm").close();
+  // Opening a file replaces the map, so a review in progress is closed first.
+  if ($("studio").open) {
+    $("studio-x").click();
+    if ($("studio").open) return;
+  }
   $("file").click();
 };
 $("file").onchange = async (event) => {
@@ -505,22 +961,28 @@ $("file").onchange = async (event) => {
   try {
     if (file.size > 100 * 1024 * 1024)
       throw Error("Over the 100 MB file limit.");
-    const raw = JSON.parse(await file.text());
+    let raw;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch {
+      throw Error(`${file.name} isn't a valid maptory or GeoJSON file. Tables (CSV) are added with Add data.`);
+    }
     if (n === loadNumber) openFile(raw);
   } catch (e) {
     if (n === loadNumber) message("error", e.message);
   }
 };
-function exportName(project, dataset, wholeWorkspace, date = new Date()) {
-  const base = wholeWorkspace && project.sources.length > 1
-    ? "maptory-workspace-" + date.toISOString().slice(0, 10)
-    : (dataset?.id ?? "workspace");
+function exportName(project, dataset, wholeMap, date = new Date()) {
+  // A named map is saved under its name.
+  const base = wholeMap && project.title ? project.title.trim().replace(/\s+/g, "-")
+    : wholeMap && project.sources.length > 1 ? "maptory-map-" + date.toISOString().slice(0, 10)
+    : (dataset?.id ?? "map");
   return base.replace(/[^\p{L}\d_-]/gu, "-") + ".maptory.json";
 }
 function exportWorkspace() {
   if (!project?.sources.length) return;
   const dataset = active?.dataset;
-  const whole = project.sources.length !== 1 || project.groups.length || project.layerOrder?.length || active?.visible === false;
+  const whole = project.sources.length !== 1 || project.groups.length || project.layerOrder?.length || project.title || active?.visible === false;
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(whole ? project : dataset) + "\n"], { type: "application/json" }),
   );
@@ -530,50 +992,76 @@ function exportWorkspace() {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-$("export").onclick = exportWorkspace;
+// Typing waits for a short pause before the query, map and list are rebuilt, which keeps large files responsive.
+let searchTimer;
 $("search").oninput = event => {
-  explorers.get(active.id).search = event.target.value;
-  refresh();
+  searchText = event.target.value;
+  more.clear();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(refresh, 150);
 };
-$("fit").onclick = () => {
-  if (compactExplorer.matches) explore(false);
-  fitResults(250);
-};
-$("fit-workspace").onclick = () => fitFeatures(
-  project.sources.flatMap(source => explorers.get(source.id).selection.result),
-  250,
-);
+$("fit-workspace").onclick = () => fitResults(250);
 $("clear-explorer").onclick = () => {
-  const state = explorers.get(active.id);
-  state.search = "";
-  state.facets.clear();
-  querySource(active);
-  renderMap();
-  showSource();
+  searchText = "";
+  $("search").value = "";
+  more.clear();
+  refresh();
   $("search").focus();
 };
-$("browse").onclick = event => {
+for (const button of document.querySelectorAll(".list-view"))
+  button.onclick = () => {
+    ui.view = ui.view === button.dataset.view && button.dataset.view !== "all" ? "all" : button.dataset.view;
+    renderPanel();
+  };
+$("collapse-all").onclick = () => {
+  ui.openSource = ui.openLayer = null;
+  renderPanel();
+};
+$("clear-filters").onclick = () => {
+  for (const state of explorers.values()) state.facets.clear();
+  if (ui.view === "filtered") ui.view = "all";
+  refresh();
+  $("search").focus();
+};
+$("show-all-again").onclick = showAllAgain;
+$("add-data").onclick = () => {
+  ui.adding = !ui.adding;
+  renderPanel();
+  if (ui.adding) queueMicrotask(() => $("add-data-panel").scrollIntoView({ block: "nearest" }));
+};
+$("studio-file").onchange = async event => {
+  const files = [...event.target.files];
+  event.target.value = "";
+  ui.adding = false;
+  renderPanel();
+  await editor.add(files);
+};
+$("toggle-layers").onclick = () => {
   closeDetail();
-  const open = !explorerIsOpen();
-  explore(open);
-  if (open && event.detail === 0) $("explorer-close").focus();
+  explore(!explorerIsOpen());
 };
 $("theme").onclick = () => {
-  const dark = document.documentElement.classList.toggle("dark");
-  $("theme").setAttribute("aria-pressed", String(dark));
+  const dark = !document.documentElement.classList.contains("dark");
+  applyTheme(dark);
+  try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch {}
   viewer?.setTheme(dark);
 };
-$("explorer-close").onclick = () => {
-  explore(false);
-  $("browse").focus();
-};
+$("basemap").onclick = () => showMenu($("basemap-menu"), $("basemap"), { before: true });
+for (const item of $("basemap-menu").querySelectorAll("[data-basemap]"))
+  onMenuItem(item, () => {
+    const basemap = item.dataset.basemap;
+    showBasemap(basemap);
+    try { localStorage.setItem(BASEMAP_KEY, basemap); } catch {}
+    viewer?.setBasemap?.(basemap);
+  });
 $("close").onclick = () => closeDetail(true);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || $("studio").open || $("layer-panel").matches(":popover-open")) return;
-  if (selected) closeDetail(true);
+  // An open options popover or menu takes Esc for itself.
+  if (e.key !== "Escape" || $("studio").open || document.querySelector(".layer-options:popover-open, .map-menu:popover-open")) return;
+  if (!$("detail").hidden) closeDetail(true);
   else if (explorerIsOpen() && (compactExplorer.matches || $("explorer").contains(document.activeElement))) {
     explore(false);
-    $("browse").focus();
+    $("toggle-layers").focus();
   }
 });
 async function start() {
@@ -589,15 +1077,19 @@ async function start() {
       return;
     }
     if (saved) {
-      const source = saved.project.sources.find(item => item.id === saved.activeSourceId);
-      applyProject(saved.project, source);
+      active = saved.project.sources.find(item => item.id === saved.activeSourceId);
+      // The source you were working in opens again in the list.
+      if (active) ui.openSource = active.id;
+      applyProject(saved.project);
       fitResults();
       return;
     }
-    // A fresh install starts empty. VITE_MAPTORY_INITIAL can name a package to open first (the tests use it).
+    // A fresh install opens the example maps as ordinary sources, to look around in and remove at will; the
+    // copy is saved at once, so they come back only on a new install. VITE_MAPTORY_INITIAL names one package to
+    // open instead (the tests use it).
     const initial = import.meta.env.VITE_MAPTORY_INITIAL;
     if (!initial) {
-      applyProject(workspace([]));
+      await openStarterMap();
       return;
     }
     const response = await fetch(initial);
@@ -607,9 +1099,16 @@ async function start() {
   } catch (error) {
     applyProject(workspace([]));
     message("error", error.message);
-  } finally {
-    $("open").disabled = false;
-    $("studio-open").disabled = false;
   }
+}
+async function openStarterMap() {
+  const datasets = await starterDatasets(catalog.examples);
+  if (!datasets.length) {
+    applyProject(workspace([]));
+    return;
+  }
+  applyProject(addSources(workspace([]), datasets));
+  saveWorkspace();
+  fitResults();
 }
 start();

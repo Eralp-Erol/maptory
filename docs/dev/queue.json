@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "activeTask": null,
+  "activeTask": "UI-05",
   "tasks": [
     {
       "id": "OS-01",
@@ -43,6 +43,97 @@
       "acceptance": [
         "All UI strings, assistant replies, demos and test fixtures are English",
         "Workspaces saved with the old maptory:konum estimate marker still load (migrated in dataset.validate)",
+        "npm run agent:verify -- full passes"
+      ]
+    },
+    {
+      "id": "UI-03",
+      "status": "done",
+      "title": "UX audit fixes: safety, map interaction, one layer panel, Add data flow, phone sheet, visual polish",
+      "dependsOn": [
+        "OS-02"
+      ],
+      "read": [
+        "docs/ux-audit-2026-12-19.md",
+        "src/main.js",
+        "src/panels.js",
+        "src/editor.js",
+        "src/map.js",
+        "src/style.css",
+        "src/shell.css"
+      ],
+      "browser": [
+        "tests/browser/studio-layout.spec.js",
+        "tests/browser/assistant.spec.js",
+        "tests/browser/map-shell.spec.js",
+        "tests/browser/viewer.spec.js"
+      ],
+      "acceptance": [
+        "Phase 0: Studio asks before discarding unapplied changes; the assistant has Stop and reports stopped replies; touch targets are at least 44 px on phones",
+        "Phase 1: hover cursor and tooltip, tap tolerance and an overlap picker on the map",
+        "Phase 2: one Layers | Explore panel with live style, opacity, order and zoom-to; an explicit search scope with All sources; an editable workspace title",
+        "Phase 3: Add data dialog with files, example maps and drop on the map; dock is Add data, Assistant, Undo, More",
+        "Phase 4: one bottom sheet on phones with peek, half and full heights",
+        "Phase 5: flat surfaces without dead blur, dark controls, data palette apart from the UI accent",
+        "npm run agent:verify -- full passes"
+      ]
+    },
+    {
+      "id": "UI-04",
+      "status": "done",
+      "title": "One map, one Layers panel: collapsed source rows, layer and record search, Add data in the panel, Review instead of Data, assistant setup",
+      "dependsOn": [
+        "UI-03"
+      ],
+      "read": [
+        "src/main.js",
+        "src/panels.js",
+        "src/editor.js",
+        "src/assistant.js",
+        "tools/claude-bridge.mjs",
+        "index.html",
+        "src/style.css"
+      ],
+      "browser": [
+        "tests/browser/layer-panel.spec.js",
+        "tests/browser/add-data.spec.js",
+        "tests/browser/map-shell.spec.js",
+        "tests/browser/multi-source.spec.js",
+        "tests/browser/assistant.spec.js"
+      ],
+      "acceptance": [
+        "The open thing is a map: its name opens Rename, New map, Open map file and Export map file; the file format is unchanged",
+        "One Layers panel without Explore: sources as collapsed rows (eye, name, layer colours, layer count, filter mark); one source and one layer open at a time; legend and filters live on the open layer",
+        "All / Visible / Filtered counts narrow the list; a strip shows active filters with Clear; Collapse all",
+        "One search box finds layers by name and records across all layers, grouped by layer",
+        "Add data sits in the panel with files and example maps; examples always add layers; an empty map shows the panel as a welcome",
+        "The right-hand panel only reviews: file mapping and assistant proposals; it applies onto the current map even if the map changed meanwhile",
+        "Source menu: Show only this, Zoom to, Expand layers, Rename, Remove; sources reorder by drag",
+        "Review findings fixed: focus kept after style edits and moves, a notice Undo only undoes its own step, the styling undo point resets, imported colours are kept, opening Layers on a phone does not stop a reply",
+        "The assistant panel shows setup steps when Claude Code is missing or signed out, with Check again",
+        "npm run agent:verify -- full passes",
+        "A basemap button switches Map, Satellite (Sentinel-2 cloudless by EOX) and Hybrid apart from the theme",
+        "A fresh install opens the examples as removable sources; ids work without crypto.randomUUID (plain-http LAN)"
+      ]
+    },
+    {
+      "id": "UI-05",
+      "status": "ready",
+      "title": "Layer folders: group sources in the Layers panel",
+      "dependsOn": [
+        "UI-04"
+      ],
+      "read": [
+        "src/layer-panel.js",
+        "src/workspace.js",
+        "src/main.js"
+      ],
+      "browser": [
+        "tests/browser/layer-panel.spec.js"
+      ],
+      "acceptance": [
+        "Sources can be grouped into named folders that collapse, hide and reorder together",
+        "Folders survive export and import; old files open unchanged",
         "npm run agent:verify -- full passes"
       ]
     }

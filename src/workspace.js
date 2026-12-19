@@ -2,13 +2,15 @@ import { tableDataset } from "./table-import.js";
 import { validate, validateLayer } from "./dataset.js";
 import { combineSavedLists, isSavedCollection, isSavedTable } from "./saved-lists.js";
 import { withEstimates } from "./repair.js";
+import { paletteColor } from "./palette.js";
+import { newId } from "./id.js";
 
 export function workspace(datasets) {
   return {
     format: "maptory-workspace",
     version: 1,
     sources: datasets.map((dataset) => ({
-      id: crypto.randomUUID(),
+      id: newId(),
       dataset: validate(dataset),
     })),
     groups: [],
@@ -25,6 +27,9 @@ export function checkWorkspace(project) {
     !Number.isSafeInteger(project.revision)
   )
     throw Error("Invalid workspace.");
+  // The workspace name is optional; files without one open unchanged.
+  if (project.title !== undefined && (typeof project.title !== "string" || !project.title.trim() || project.title.length > 120))
+    throw Error("Invalid workspace title.");
   const ids = new Set();
   for (const id of project.groups) {
     if (typeof id !== "string" || !id.trim() || ids.has(id))
@@ -52,6 +57,22 @@ export function checkWorkspace(project) {
   return project;
 }
 
+export const TITLE_LIMIT = 120;
+// The name shown for the map: its own title, else the only source's title. (The file format still calls the
+// whole thing a workspace; the interface calls it a map.)
+export function workspaceTitle(project) {
+  if (project.title) return project.title;
+  if (project.sources.length === 1) return project.sources[0].dataset.title;
+  return project.sources.length ? "Untitled map" : "Empty map";
+}
+export function retitle(project, title) {
+  const next = { ...project, revision: project.revision + 1 };
+  const clean = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, TITLE_LIMIT);
+  if (clean) next.title = clean;
+  else delete next.title;
+  return next;
+}
+
 export const layerKey = (source, layer) =>
   JSON.stringify([source.id, layer.id]);
 const geometryOrder = { Polygon: 0, LineString: 1, Point: 2 };
@@ -69,6 +90,36 @@ export function stackedLayers(project) {
     entries.sort((a, b) => geometryOrder[a.layer.geometry] - geometryOrder[b.layer.geometry]);
   const position = new Map((project.layerOrder ?? []).map((key, index) => [key, index]));
   return entries.sort((a, b) => (position.get(a.key) ?? entries.length) - (position.get(b.key) ?? entries.length));
+}
+
+// The sources as the Layers list shows them: the one drawn on top first. A source sits where its top layer is
+// drawn, so the list matches the map even before anything was reordered by hand.
+export function sourceOrder(project) {
+  const top = new Map();
+  stackedLayers(project).forEach((entry, index) => top.set(entry.source.id, index));
+  return [...project.sources].sort((a, b) => (top.get(b.id) ?? -1) - (top.get(a.id) ?? -1));
+}
+
+// Moves a source to a place in that list. A source higher in the list is then drawn above every source below
+// it, and its layers keep their order among themselves.
+export function moveSource(project, sourceId, index) {
+  const list = sourceOrder(project);
+  const from = list.findIndex(source => source.id === sourceId);
+  const to = Math.max(0, Math.min(index, list.length - 1));
+  if (from < 0 || from === to) return project;
+  list.splice(to, 0, ...list.splice(from, 1));
+  const stack = stackedLayers(project);
+  const sources = [...list].reverse();
+  const layerOrder = sources.flatMap(source => stack.filter(entry => entry.source.id === source.id).map(entry => entry.key));
+  return { ...project, sources, layerOrder, revision: project.revision + 1 };
+}
+
+// Renames one source (its data set); the name is shown in the list and in exports.
+export function renameSource(project, sourceId, title) {
+  const source = project.sources.find(item => item.id === sourceId);
+  const clean = String(title ?? "").replace(/\s+/g, " ").trim().slice(0, TITLE_LIMIT);
+  if (!source || !clean || clean === source.dataset.title) return project;
+  return replaceDataset(project, sourceId, { ...source.dataset, title: clean });
 }
 
 export function moveLayer(project, key, step) {
@@ -151,6 +202,21 @@ export function propose(project, revision, edits, mappings = []) {
   return pruneLayerOrder(next);
 }
 
+// Plain GeoJSON files and tables come in with one stock colour. Each of their layers takes a colour of the data
+// palette that the map does not use yet, so two layers never share a colour and none looks like the interface
+// accent. Packages keep their own colours, even when one of them is a stock colour.
+const STOCK_COLORS = new Set(["#397bb2", "#287a71"]);
+const freshImport = dataset => dataset.id === "imported" || Boolean(dataset.metadata?.tableMapping);
+function paletteDefaults(dataset, used) {
+  if (!freshImport(dataset)) return;
+  for (const layer of dataset.layers) {
+    if (!STOCK_COLORS.has(layer.style?.color) || layer.style.colorField) continue;
+    let index = 0;
+    while (index < 12 && used.has(paletteColor(index))) index++;
+    layer.style.color = paletteColor(index < 12 ? index : used.size);
+    used.add(layer.style.color);
+  }
+}
 export function addSources(project, datasets, [mode, targetId] = ["new"]) {
   if (!["new", "merge", "replace"].includes(mode)) throw Error("Invalid import mode.");
   let target;
@@ -160,6 +226,8 @@ export function addSources(project, datasets, [mode, targetId] = ["new"]) {
   }
   const combined = combineSavedLists(datasets, target?.dataset, mode);
   const replacement = target ? combined.pop() : undefined;
+  const used = new Set(project.sources.flatMap(source => source.dataset.layers.map(layer => layer.style?.color)));
+  combined.forEach(dataset => paletteDefaults(dataset, used));
   const next = {
     ...project,
     sources: [
@@ -199,4 +267,20 @@ export function removeSource(project, sourceId) {
   const used = new Set(next.sources.flatMap(s => s.dataset.layers.map(l => l.group)));
   next.groups = next.groups.filter(g => used.has(g));
   return pruneLayerOrder(next);
+}
+
+// The datasets of the examples marked as starters, which a fresh install opens ("World countries" is not one:
+// "Countries and major cities" has it too). An example that cannot be fetched or read is skipped.
+export async function starterDatasets(examples, load = fetch) {
+  const loaded = await Promise.all(examples.filter(example => example.starter).map(async ({ path }) => {
+    try {
+      const response = await load(path);
+      if (!response.ok) return [];
+      const raw = await response.json();
+      return raw.format === "maptory-workspace" ? checkWorkspace(raw).sources.map(source => source.dataset) : [validate(raw)];
+    } catch {
+      return [];
+    }
+  }));
+  return loaded.flat();
 }

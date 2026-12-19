@@ -1,5 +1,6 @@
 import { prop, validate } from "./dataset.js";
 import { googlePin } from "./google-maps.js";
+import { newId } from "./id.js";
 
 function csv(text) {
   const rows = [];
@@ -126,7 +127,7 @@ export function tableDataset(name, rows, mapping = {}, headers) {
   return validate({
     format: "maptory",
     version: 1,
-    id: crypto.randomUUID(),
+    id: newId(),
     title: name,
     metadata: { tableMapping: columns },
     data: { type: "FeatureCollection", features },

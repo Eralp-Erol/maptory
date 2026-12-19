@@ -1,4 +1,4 @@
-import { addSources, layerKey, propose, checkWorkspace, removeSource, replaceDataset, stackedLayers, moveLayer } from "./workspace.js";
+import { addSources, propose, checkWorkspace, replaceDataset, sourceOrder } from "./workspace.js";
 import { proposalContext, reviewProposal } from "./proposals.js";
 import { prop } from "./dataset.js";
 import { descriptions } from "./panels.js";
@@ -138,95 +138,6 @@ function recordReview(dataset, rows, audit, labels, note) {
   return panel;
 }
 
-function detailFieldControls(dataset, update) {
-  const panel = document.createElement("details");
-  const heading = document.createElement("summary");
-  heading.textContent = "Detail fields";
-  panel.append(heading);
-  const visible = new Set(dataset.details.visibleFields ?? dataset.details.fields.map(field => field.field));
-  const sample = dataset.data.features[0]?.properties;
-  const preview = document.createElement("div");
-  preview.className = "detail-field-preview";
-  function showPreview() {
-    if (sample) preview.replaceChildren(descriptions(sample, dataset.details.fields.filter(entry => visible.has(entry.field))));
-  }
-  for (const { label, field } of dataset.details.fields) {
-    const row = document.createElement("label");
-    const toggle = document.createElement("input");
-    toggle.type = "checkbox";
-    toggle.checked = visible.has(field);
-    toggle.onchange = () => {
-      if (toggle.checked) visible.add(field);
-      else visible.delete(field);
-      update(dataset.details.fields.map(field => field.field).filter(field => visible.has(field)));
-      showPreview();
-    };
-    row.append(toggle, label);
-    panel.append(row);
-  }
-  if (sample) {
-    const title = document.createElement("small");
-    title.textContent = "Example record";
-    panel.append(title, preview);
-    showPreview();
-  }
-  return panel;
-}
-
-function layerStyleControls(layer, onPreview) {
-  const panel = document.createElement("details");
-  const heading = document.createElement("summary");
-  heading.textContent = layer.label + " style";
-  panel.className = "layer-style";
-  panel.append(heading);
-  const fields = document.createElement("div");
-  fields.className = "style-fields";
-  function input(text, type, value) {
-    const label = document.createElement("label"), field = document.createElement("input");
-    field.type = type;
-    field.value = value;
-    label.append(text, field);
-    fields.append(label);
-    return field;
-  }
-  const { style, geometry } = layer;
-  const color = input("Base colour", "color", style.color);
-  const opacity = input("Opacity (0–1)", "number", style.opacity ?? "");
-  opacity.min = 0;
-  opacity.max = 1;
-  opacity.step = "any";
-  let size;
-  if (geometry !== "Polygon" && !style.zoomSizes) {
-    size = input(geometry === "Point" ? "Point radius (px)" : "Line width (px)", "number", style.size ?? "");
-    size.min = 0;
-    size.max = 64;
-    size.step = "any";
-  }
-  if (style.colorField || style.zoomSizes) {
-    const hint = document.createElement("small");
-    hint.textContent = [
-      style.colorField ? "Colours bound to a data field are kept." : "",
-      style.zoomSizes ? "Zoom-dependent widths are kept." : "",
-    ].filter(Boolean).join(" ");
-    panel.append(hint);
-  }
-  const preview = document.createElement("button");
-  preview.type = "button";
-  preview.textContent = "Preview the style";
-  preview.onclick = () => {
-    if (!opacity.reportValidity() || (size && !size.reportValidity())) return;
-    const next = { ...style, color: color.value };
-    for (const [key, field] of [["opacity", opacity], ["size", size]]) {
-      if (!field) continue;
-      if (field.value === "") delete next[key];
-      else next[key] = field.valueAsNumber;
-    }
-    onPreview(next);
-  };
-  panel.append(fields, preview);
-  return panel;
-}
-
 const changeLabels = {
   visible: "Visibility", group: "Group", color: "Base colour", size: "Symbol size", opacity: "Opacity",
 };
@@ -256,25 +167,46 @@ function renderProposal(review) {
   root.hidden = false;
 }
 
-const tabs = ["sources", "layers", "proposals"];
-function showTab(name, focus = false) {
-  for (const tab of tabs) {
-    const button = el("studio-tab-" + tab), selected = tab === name;
-    button.setAttribute("aria-selected", String(selected));
-    button.tabIndex = selected ? 0 : -1;
-    el("studio-panel-" + tab).hidden = !selected;
-    if (selected && focus) button.focus();
+
+// The Review panel. Files to add and proposals from the assistant are prepared in a draft, shown on the map as a
+// preview, and only reach the map with "Add to map" (or "Apply"). It never removes or restyles what is already
+// on the map: that happens in the Layers panel, with Undo. So a review stays valid while the map changes; it is
+// laid onto the map as it is when it is applied.
+// Which fields a record's details show, with an example record that follows the choice.
+function detailFieldControls(dataset, update) {
+  const panel = document.createElement("details");
+  panel.className = "detail-fields";
+  const heading = document.createElement("summary");
+  heading.textContent = "Detail fields";
+  panel.append(heading);
+  const visible = new Set(dataset.details.visibleFields ?? dataset.details.fields.map(field => field.field));
+  const sample = dataset.data.features[0]?.properties;
+  const preview = document.createElement("div");
+  preview.className = "detail-field-preview";
+  function showPreview() {
+    if (sample) preview.replaceChildren(descriptions(sample, dataset.details.fields.filter(entry => visible.has(entry.field))));
   }
-}
-for (const [index, tab] of tabs.entries()) {
-  const button = el("studio-tab-" + tab);
-  button.onclick = () => showTab(tab);
-  button.onkeydown = event => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    showTab(tabs[(index + step + tabs.length) % tabs.length], true);
-  };
+  for (const { label, field } of dataset.details.fields) {
+    const row = document.createElement("label");
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = visible.has(field);
+    toggle.onchange = () => {
+      if (toggle.checked) visible.add(field);
+      else visible.delete(field);
+      update(dataset.details.fields.map(entry => entry.field).filter(entry => visible.has(entry)));
+      showPreview();
+    };
+    row.append(toggle, label);
+    panel.append(row);
+  }
+  if (sample) {
+    const title = document.createElement("small");
+    title.textContent = "Example record";
+    panel.append(title, preview);
+    showPreview();
+  }
+  return panel;
 }
 
 export function initEditor(current, apply, preview) {
@@ -283,71 +215,61 @@ export function initEditor(current, apply, preview) {
     epoch = 0,
     pendingImport,
     changed = false,
-    undo;
+    undo = null,
+    stamp = 0,
+    // Sources the draft adds or replaces, and a proposal to lay onto the map again if it changed meanwhile.
+    touchedIds = new Set(),
+    proposal = null,
+    mode = "sources";
+  const undoListeners = [];
   const dialog = el("studio"),
     applyButton = el("apply-studio"),
     status = el("studio-status");
-  // The footer reflects whether the draft differs from the workspace on screen.
+  function setUndo(previous = null) {
+    undo = previous;
+    stamp++;
+    el("undo-studio").disabled = !undo;
+    for (const listener of undoListeners) listener(stamp);
+  }
+  const adds = () => [...touchedIds].some(id => !base.sources.some(source => source.id === id));
+  // The footer reflects whether the draft differs from the map on screen.
   function syncFooter() {
     applyButton.disabled = !changed || pendingImport !== undefined;
+    applyButton.textContent = adds() ? "Add to map" : "Apply";
     el("studio-dirty").textContent = changed ? "There are unapplied changes." : "No changes.";
   }
   function touched() {
     changed = true;
     syncFooter();
   }
+  // The preview is the draft laid onto the map as it is now, so changes made meanwhile in the Layers panel show too.
   function previewDraft() {
-    const review = el("proposal-review");
-    review.hidden = true;
-    review.replaceChildren();
-    preview(draft);
+    const now = current();
+    let shown = draft;
+    if (now !== base) {
+      try { shown = rebase(now); } catch { shown = draft; }
+    }
+    preview(shown);
   }
   function mutated() {
     epoch++;
     touched();
   }
-  function paintStack(focusKey, focusStep) {
-    const list = el("studio-layer-order");
-    const entries = stackedLayers(draft).reverse();
-    el("studio-stack").hidden = entries.length === 0;
-    list.replaceChildren();
-    for (const [index, { key, source, layer }] of entries.entries()) {
-      const row = document.createElement("li"), name = document.createElement("span");
-      const actions = document.createElement("div");
-      name.textContent = layer.label;
-      const title = document.createElement("small");
-      title.textContent = source.dataset.title;
-      name.append(title);
-      for (const [step, text] of [[1, "Forward"], [-1, "Back"]]) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = text;
-        button.ariaLabel = source.dataset.title + " · " + layer.label + ": move " + (step === 1 ? "forward" : "back");
-        button.disabled = step === 1 ? index === 0 : index === entries.length - 1;
-        button.onclick = () => {
-          draft = moveLayer(draft, key, step);
-          mutated();
-          paintStack(key, step);
-          previewDraft();
-        };
-        actions.append(button);
-      }
-      row.append(name, actions);
-      list.append(row);
-      if (key === focusKey) {
-        const buttons = [...actions.children];
-        const focused = buttons[focusStep === 1 ? 0 : 1];
-        (focused.disabled ? buttons.find(button => !button.disabled) : focused)?.focus();
-      }
-    }
+  function showMode(next, fileTools = false) {
+    mode = next;
+    el("studio-panel-sources").hidden = next !== "sources";
+    el("studio-panel-proposals").hidden = next !== "proposals";
+    el("proposal-file-tools").hidden = !fileTools;
   }
 
-  function paintImportModes() {
+  // "How to add saved places" sits with the file chooser in the Layers panel; its targets are the map's sources.
+  function importModes(project = current()) {
     const select = el("saved-lists-mode");
     const previous = select.value;
     select.replaceChildren(new Option("New source", '["new"]'));
     let targets = 0;
-    for (const [index, source] of draft.sources.entries()) {
+    // Numbered as in the Layers list, top first.
+    for (const [index, source] of (project ? sourceOrder(project) : []).entries()) {
       if (!isSavedCollection(source.dataset)) continue;
       const label = (index + 1) + ". " + source.dataset.layers.map(layer => layer.label).slice(0, 2).join(", ");
       select.append(
@@ -361,83 +283,30 @@ export function initEditor(current, apply, preview) {
   }
 
   function paint() {
-    const list = el("studio-layers"), sources = el("studio-sources"), reviews = el("studio-records");
-    list.replaceChildren();
-    sources.replaceChildren();
+    const reviews = el("studio-records");
     reviews.replaceChildren();
-    el("source-count").textContent = draft.sources.length + " " + noun(draft.sources.length, "source");
-    if (!draft.sources.length) {
-      const empty = document.createElement("p");
-      empty.textContent = "No data sources yet. Start by adding a file.";
-      sources.append(empty);
-    }
-    const reviewSections = new Map();
-    for (const [index, source] of draft.sources.entries()) {
-      const row = document.createElement("div"), info = document.createElement("div");
-      row.className = "source-row";
-      const title = document.createElement("strong"), summary = document.createElement("small");
-      title.textContent = source.dataset.title;
-      const audit = reviewSavedLists(source.dataset) ?? reviewTable(source.dataset);
-      const labels = reviewSavedLists(source.dataset) ? savedReviewLabels : reviewLabels;
-      const parts = [source.dataset.data.features.length.toLocaleString("en") + " map " + noun(source.dataset.data.features.length, "record"),
-        source.dataset.layers.length + " " + noun(source.dataset.layers.length, "layer")];
-      const missing = audit ? Object.entries(audit.counts).filter(([key, count]) => key !== "mapped" && count) : [];
-      for (const [key, count] of missing) parts.push(countLabel(labels, key, count));
-      if (source.visible === false) parts.push("hidden on the map");
-      summary.textContent = parts.join(" · ");
-      info.append(title, summary);
-      if (missing.length) {
-        summary.classList.add("source-warning");
-        const inspect = document.createElement("button");
-        inspect.type = "button";
-        inspect.className = "link-button source-inspect";
-        inspect.textContent = "Review the records";
-        inspect.setAttribute("aria-label", source.dataset.title + ": review the records");
-        inspect.onclick = () => {
-          const target = reviewSections.get(source.id);
-          const records = target?.querySelector(".record-review");
-          if (records) records.open = true;
-          target?.scrollIntoView({ block: "start", behavior: "smooth" });
-          (records?.querySelector("summary") ?? target)?.focus();
-        };
-        info.append(inspect);
-      }
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "source-remove";
-      remove.textContent = "Remove";
-      remove.setAttribute("aria-label", source.dataset.title + ": remove the source");
-      remove.onclick = () => {
-        draft = removeSource(draft, source.id);
-        mutated();
-        paint();
-        const nextRemove = sources.querySelectorAll(".source-remove");
-        (nextRemove[Math.min(index, nextRemove.length - 1)] ?? el("studio-file")).focus();
-        status.textContent = source.dataset.title + " is ready to be removed. Press Apply to save the change.";
-      };
-      row.append(info, remove);
-      sources.append(row);
-    }
     for (const source of draft.sources) {
+      if (!touchedIds.has(source.id)) continue;
       const d = source.dataset;
-      const section = document.createElement("section"),
-        h = document.createElement("h3");
       const records = Object.values(d.records?.rows ?? {});
       const savedReview = reviewSavedLists(d);
       const audit = savedReview ?? reviewTable(d);
       const labels = savedReview ? savedReviewLabels : reviewLabels;
-      h.textContent = d.title;
-      section.append(h);
-      const summary = document.createElement("small");
-      summary.textContent = (records.length || d.data.features.length) + " " + noun(records.length || d.data.features.length, "record") + " · " + d.data.features.length + " on the map";
-      section.append(summary);
-      // Table mapping and record review belong with the source, on the Sources tab.
-      const review = document.createElement("section"), reviewHeading = document.createElement("h3");
+      const review = document.createElement("section"), heading = document.createElement("h3");
       review.className = "record-source";
       review.dataset.source = source.id;
       review.tabIndex = -1;
-      reviewHeading.textContent = d.title;
-      review.append(reviewHeading);
+      heading.textContent = d.title;
+      const summary = document.createElement("small");
+      summary.className = "import-review-summary";
+      const located = d.data.features.length;
+      summary.textContent = [
+        `${(records.length || located).toLocaleString("en")} ${noun(records.length || located, "record")}`,
+        `${located.toLocaleString("en")} on the map`,
+        `${d.layers.length} ${noun(d.layers.length, "layer")}`,
+        changed && base.sources.some(item => item.id === source.id) ? "replaces the layers on the map" : "",
+      ].filter(Boolean).join(" · ");
+      review.append(heading, summary);
       if (audit) {
         const counts = document.createElement("small");
         counts.className = "import-review-counts";
@@ -464,8 +333,9 @@ export function initEditor(current, apply, preview) {
           ["lat", "Latitude"],
           ["lon", "Longitude"],
         ]) {
-          const select = document.createElement("select");
-          select.ariaLabel = label;
+          const field = document.createElement("label"), select = document.createElement("select");
+          field.className = "mapping-field";
+          field.append(label, select);
           select.append(
             new Option("Choose " + label.toLowerCase(), ""),
             ...d.details.fields.map((f) => new Option(f.label, f.field)),
@@ -474,18 +344,14 @@ export function initEditor(current, apply, preview) {
           select.onchange = () => {
             mapping[key] = select.value;
           };
-          fieldset.append(select);
+          fieldset.append(field);
         }
         const update = document.createElement("button");
+        update.type = "button";
         update.textContent = "Preview the mapping";
         update.onclick = () => {
           try {
-            draft = propose(
-              draft,
-              draft.revision,
-              [],
-              [{ ...mapping, source: source.id }],
-            );
+            draft = propose(draft, draft.revision, [], [{ ...mapping, source: source.id }]);
             mutated();
             paint();
           } catch (e) {
@@ -496,9 +362,9 @@ export function initEditor(current, apply, preview) {
         review.append(fieldset);
       }
       if (records.length) {
-        const records_ = recordReview(d, records, audit, labels);
-        records_.classList.add("record-review");
-        review.append(records_);
+        const list = recordReview(d, records, audit, labels);
+        list.classList.add("record-review");
+        review.append(list);
       }
       // Places kept without a pin (e.g. saved places whose location could not be verified), with the reason.
       const unlocated = Object.values(d.records?.unlocated ?? {});
@@ -508,75 +374,42 @@ export function initEditor(current, apply, preview) {
         list.querySelector("summary").textContent = `Places without a pin (${unlocated.length.toLocaleString("en")})`;
         review.append(list);
       }
-      if (audit || d.metadata?.tableMapping || records.length || unlocated.length || estimates.length) {
-        reviews.append(review);
-        reviewSections.set(source.id, review);
-      }
-      if (d.details.fields.length)
-        section.append(detailFieldControls(d, fields => {
-          draft.sources.find(item => item.id === source.id).dataset.details.visibleFields = fields;
-          draft.revision++;
-          mutated();
-          previewDraft();
-        }));
-      for (const layer of d.layers) {
-        const key = layerKey(source, layer);
-        const label = document.createElement("label"),
-          group = document.createElement("input");
-        group.value = layer.group || "";
-        group.placeholder = "Group name";
-        group.setAttribute("list", "group-names");
-        group.ariaLabel = layer.label + ": group";
-        group.maxLength = 100;
-        const change = style => {
-          try {
-            draft = propose(draft, draft.revision, [
-              { key, visible: layer.visible !== false, group: group.value, style },
-            ]);
-            mutated();
-            groups();
-            previewDraft();
-          } catch (error) {
-            status.textContent = error.message;
-          }
-        };
-        group.onchange = () => change();
-        label.className = "studio-layer-name";
-        label.append(layer.label, group);
-        section.append(label, layerStyleControls(layer, change));
-      }
-      list.append(section);
+      if (d.details.fields.length) review.append(detailFieldControls(d, fields => {
+        const now = draft.sources.find(item => item.id === source.id).dataset;
+        draft = replaceDataset(draft, source.id, { ...now, details: { ...now.details, visibleFields: fields } });
+        mutated();
+        previewDraft();
+      }));
+      reviews.append(review);
     }
-    groups();
-    paintStack();
-    paintImportModes();
+    syncFooter();
     previewDraft();
   }
-  function groups() {
-    el("group-names").replaceChildren(
-      ...draft.groups.map((g) => new Option(g, g)),
-    );
-  }
-  function open() {
-    if (dialog.open) return;
-    base = current();
-    if (!base) return;
-    draft = structuredClone(base);
-    epoch++;
-    status.textContent = "";
-    pendingImport = undefined;
-    changed = false;
-    el("saved-lists-mode").value = '["new"]';
-    showTab("sources");
+  function open(next = "sources", fileTools = false) {
+    if (!dialog.open) {
+      base = current();
+      if (!base) return;
+      draft = structuredClone(base);
+      epoch++;
+      status.textContent = "";
+      pendingImport = undefined;
+      changed = false;
+      touchedIds = new Set();
+      proposal = null;
+      el("proposal-review").hidden = true;
+      el("proposal-review").replaceChildren();
+      // Not modal: the map and the Layers panel stay usable while the review is open.
+      dialog.show();
+    }
+    showMode(next, fileTools);
     paint();
-    syncFooter();
-    dialog.showModal();
-    el("studio-open").setAttribute("aria-expanded", "true");
   }
+  // Reads files into the review. Called from the file chooser in the Layers panel and for files dropped on the map.
   async function add(files) {
-    if (!files.length) return;
+    if (!files.length || !current()) return;
+    const importMode = JSON.parse(el("saved-lists-mode").value || '["new"]');
+    open("sources");
     const token = ++epoch;
-    const mode = JSON.parse(el("saved-lists-mode").value || '["new"]');
     pendingImport = token;
     syncFooter();
     const reading = "Reading files…";
@@ -593,16 +426,19 @@ export function initEditor(current, apply, preview) {
         }
       }
       if (token !== epoch || !dialog.open) return;
-      draft = addSources(draft, data, mode);
+      const before = new Set(draft.sources.map(source => source.id));
+      draft = addSources(draft, data, importMode);
+      for (const source of draft.sources) if (!before.has(source.id)) touchedIds.add(source.id);
+      const savedAction = data.some(isSavedTable) ? importMode[0] : "new";
+      if (savedAction !== "new") touchedIds.add(importMode[1]);
       el("saved-lists-mode").value = '["new"]';
-      showTab("sources");
       touched();
       paint();
-      const savedAction = data.some(isSavedTable) ? mode[0] : "new";
       status.textContent = {
         merge: "Saved places are ready to merge.",
         replace: "The selected source's content is ready to be replaced.",
       }[savedAction] ?? data.length + " " + noun(data.length, "source") + " ready to add.";
+      el("studio-records").lastElementChild?.focus();
     } catch (e) {
       if (token === epoch && dialog.open) status.textContent = e.message;
     } finally {
@@ -613,26 +449,26 @@ export function initEditor(current, apply, preview) {
       }
     }
   }
-  el("studio-open").onclick = open;
-  el("empty-add").onclick = open;
-  el("studio-file").onchange = async (e) => {
-    const files = [...e.target.files];
-    e.target.value = "";
-    await add(files);
-  };
+  // Files dragged over the map show where they go; dropped, they open the review with the files in the preview.
+  const dropHint = el("drop-hint");
   document.addEventListener("dragover", (e) => {
-    if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    dropHint.hidden = !current() || !!e.target.closest?.("#assistant");
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget) dropHint.hidden = true;
   });
   document.addEventListener("drop", (e) => {
+    dropHint.hidden = true;
     if (!e.dataTransfer.files.length) return;
     e.preventDefault();
-    if (!dialog.open) open();
-    if (dialog.open) add([...e.dataTransfer.files]);
+    add([...e.dataTransfer.files]);
   });
   el("copy-chat-context").onclick = async () => {
     try {
       await navigator.clipboard.writeText(JSON.stringify(proposalContext(draft), null, 2));
-      status.textContent = "Layer list and workspace version copied.";
+      status.textContent = "Layer list and map version copied.";
     } catch {
       status.textContent = "The layer list could not be copied.";
     }
@@ -644,15 +480,17 @@ export function initEditor(current, apply, preview) {
     try {
       const packet = await load();
       if (token !== epoch || !dialog.open) return;
-      if (base !== current()) throw Error("The project changed. Open the editor again.");
       const review = reviewProposal(draft, packet);
       draft = review.project;
+      proposal = packet;
       touched();
-      showTab("proposals");
+      showMode("proposals", !el("proposal-file-tools").hidden);
       paint();
+      const root = el("proposal-review");
+      root.replaceChildren();
       renderProposal(review);
       status.textContent = "The proposal is ready. Review the changes and apply them.";
-      el("proposal-review").focus();
+      root.focus();
     } catch (error) {
       if (token === epoch && dialog.open) status.textContent = error.message;
     }
@@ -668,65 +506,115 @@ export function initEditor(current, apply, preview) {
     });
   };
 
-  applyButton.onclick = () => {
-    if (base !== current()) {
-      status.textContent = "The project changed. Open the editor again.";
-      return;
+  // The draft laid onto the map as it is now: added sources join it, replaced ones are swapped in, and a
+  // proposal is checked against it again.
+  function rebase(now) {
+    let next = now;
+    const before = new Set(base.sources.map(source => source.id));
+    for (const id of touchedIds) {
+      const source = draft.sources.find(item => item.id === id);
+      if (!source) continue;
+      if (!before.has(id)) next = { ...next, sources: [...next.sources, structuredClone(source)], revision: next.revision + 1 };
+      else if (next.sources.some(item => item.id === id)) next = replaceDataset(next, id, source.dataset);
+      else throw Error(`${source.dataset.title} was removed from the map. Close the review and add the file again.`);
     }
+    if (proposal) {
+      try {
+        next = reviewProposal(next, proposal).project;
+      } catch {
+        throw Error("The map changed after this proposal was made. Ask the assistant for a new one.");
+      }
+    }
+    return next;
+  }
+  applyButton.onclick = () => {
     try {
-      const next = checkWorkspace(draft);
-      undo = base;
+      const now = current();
+      const next = checkWorkspace(now === base ? draft : rebase(now));
+      setUndo(now);
       apply(next);
-      el("undo-studio").hidden = false;
       dialog.close();
     } catch (e) {
       status.textContent = e.message;
     }
   };
   el("undo-studio").onclick = () => {
-    if (undo) apply(undo);
-    undo = null;
-    el("undo-studio").hidden = true;
+    if (!undo) return;
+    const previous = undo;
+    setUndo(null);
+    apply(previous, { undo: true });
   };
-  el("studio-cancel").onclick = () => dialog.close();
+  // Closing with unapplied changes asks first, whether from Discard, the × button or Esc.
+  function requestClose() {
+    if (changed && !window.confirm("Discard the unapplied changes?")) return false;
+    dialog.close();
+    return true;
+  }
+  el("studio-cancel").onclick = requestClose;
+  el("studio-x").onclick = requestClose;
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    requestClose();
+  });
+  // A dialog opened without showModal gets no Esc of its own.
+  dialog.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    if (requestClose()) el("search").focus();
+  });
   dialog.onclose = () => {
-    el("studio-open").setAttribute("aria-expanded", "false");
     epoch++;
+    proposal = null;
+    touchedIds = new Set();
     preview(null);
   };
+  // Opens the review with the assistant's result for one source and shows its rows.
+  function showSource(id) {
+    paint();
+    const section = [...el("studio-records").children].find(item => item.dataset.source === id);
+    const records = section?.querySelector(".record-review");
+    if (records) records.open = true;
+    section?.scrollIntoView({ block: "start" });
+    section?.focus();
+  }
   return {
-    setUndo(previous = null) {
-      undo = previous;
-      el("undo-studio").hidden = !undo;
+    setUndo,
+    undoStamp: () => stamp,
+    refreshPreview() {
+      if (dialog.open) previewDraft();
     },
-    // Opens Studio on Sources with a column mapping from the assistant applied to the draft, showing its rows.
+    onUndoChange(listener) {
+      undoListeners.push(listener);
+    },
+    add,
+    importModes,
+    // A source already on the map, opened from its menu: its rows, places without a pin and detail fields.
+    reviewSource(sourceId) {
+      open("sources");
+      if (!dialog.open || !draft.sources.some(source => source.id === sourceId)) return;
+      touchedIds.add(sourceId);
+      showSource(sourceId);
+    },
+    // A column mapping from the assistant, applied to the draft.
     reviewMapping(mapping) {
-      open();
+      open("sources");
       if (!dialog.open) return;
       try {
-        if (base !== current()) throw Error("The project changed. Open the editor again.");
         draft = propose(draft, draft.revision, [], [mapping]);
-        epoch++;
-        touched();
-        showTab("sources");
-        paint();
-        const section = [...el("studio-records").children].find(item => item.dataset.source === mapping.source);
-        const records = section?.querySelector(".record-review");
-        if (records) records.open = true;
-        section?.scrollIntoView({ block: "start" });
-        section?.focus();
+        touchedIds.add(mapping.source);
+        mutated();
+        showSource(mapping.source);
         status.textContent = "The assistant's column mapping is in the preview. Review the rows and press Apply to save.";
       } catch (error) {
         status.textContent = error.message;
       }
     },
-    // Opens Studio on Sources with a repaired table from the assistant: it replaces an applied source in the draft,
-    // or joins the draft as a new source when it was a file attached to the panel.
+    // A repaired table from the assistant: it replaces a source on the map, or joins as a new source when it was
+    // a file attached to the assistant.
     reviewRepair({ sourceId, dataset }) {
-      open();
+      open("sources");
       if (!dialog.open) return;
       try {
-        if (base !== current()) throw Error("The project changed. Open the editor again.");
         let id = sourceId;
         if (sourceId) {
           draft = replaceDataset(draft, sourceId, dataset);
@@ -734,25 +622,24 @@ export function initEditor(current, apply, preview) {
           draft = addSources(draft, [structuredClone(dataset)]);
           id = draft.sources.at(-1).id;
         }
-        epoch++;
-        touched();
-        showTab("sources");
-        paint();
-        const section = [...el("studio-records").children].find(item => item.dataset.source === id);
-        const records = section?.querySelector(".record-review");
-        if (records) records.open = true;
-        section?.scrollIntoView({ block: "start" });
-        section?.focus();
+        touchedIds.add(id);
+        mutated();
+        showSource(id);
         status.textContent = "The assistant's fixes are in the preview. Review the changes and press Apply to save.";
       } catch (error) {
         status.textContent = error.message;
       }
     },
-    // Opens Studio on the Proposals tab with a proposal from elsewhere (the assistant), through the same review.
+    // A layer proposal from the assistant, through the same review.
     review(packet) {
-      open();
+      open("proposals");
       if (!dialog.open) return;
       return loadProposal(async () => packet);
+    },
+    // The proposal file workflow, from the map menu: copy the layer list for a chat, then choose its answer.
+    openProposalFile() {
+      open("proposals", true);
+      el("copy-chat-context").focus();
     },
   };
 }

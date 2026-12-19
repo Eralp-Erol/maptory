@@ -2,6 +2,12 @@
 import { appendFileSync } from "node:fs";
 // Stands in for the claude CLI in bridge tests: streams stream-json events that echo what it was given.
 const args = process.argv.slice(2);
+if (args[0] === "auth" && args[1] === "status") {
+  // The real command also prints the account's email and organisation; the bridge must pass on only loggedIn.
+  const loggedIn = process.env.FAKE_CLAUDE_SIGNED_OUT !== "1";
+  console.log(JSON.stringify({ loggedIn, authMethod: "claude.ai", email: "someone@example.com", orgName: "Example Org" }));
+  process.exit(loggedIn ? 0 : 1);
+}
 if (args[0] === "--version") {
   console.log("9.9.9 (Claude Code)");
   process.exit(0);

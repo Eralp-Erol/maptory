@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { mapMenu, openLayer, openSource } from "./helpers.js";
 import { freeCenter } from "./map-center.js";
 import { readFile } from "node:fs/promises";
 
@@ -92,37 +93,40 @@ test.beforeEach(async ({ page }) => {
   // Exercise the real map renderer independently of tile-provider uptime.
   await page.route("https://tiles.openfreemap.org/**", (r) => r.abort());
   await page.goto("/");
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await expect(page.locator("#count")).toHaveText("1,791 / 1,791");
 });
 test("real route filters, record details, failed import and full export round trip", async ({
   page,
 }) => {
   await page.setViewportSize({width:1024,height:1366});
+  // The sample's own key sits in its source; its filters and line groups in an open layer.
+  await openSource(page, "Sample rail systems");
+  await expect(page.locator(".source-key")).toContainText("High-speed rail · 250 km/h");
+  await openLayer(page, "Stations");
   await page
     .getByRole("combobox", { name: "City", exact: true })
     .selectOption("İstanbul");
-  await page.locator("#toggle-layers").click();
   await page.getByText("Hide all", {exact:true}).click();
-  await page.getByRole("button",{name:"M12",exact:true}).click();
+  await page.getByRole("button",{name:"M12 · İstanbul sample line",exact:true}).click();
   const onlyM12 = await page.locator("#count").textContent();
-  const m4 = page.getByRole("button",{name:"M4",exact:true});
+  const m4 = page.getByRole("button",{name:"M4 · İstanbul sample line",exact:true});
   await m4.click();
   await expect(page.locator("#count")).not.toHaveText(onlyM12);
   await m4.click();
   await expect(page.locator("#count")).toHaveText(onlyM12);
-  await page.getByLabel("Close layers").click();
   await expect(page.locator("#count")).not.toHaveText("1,791 / 1,791");
-  await page.locator("#results summary").click();
+  await page.locator("#search").fill("İstanbul");
   await page.locator(".result").first().click();
   await expect(page.locator("#fields")).toContainText("M12 · İstanbul sample line");
   await expect(page.locator("#fields")).toContainText("Sample Transit Co.");
   await page.keyboard.press("Escape");
+  await page.locator("#search").fill("");
   await file(page, { ...sample, version: 99 });
   await expect(page.locator("#error")).toBeVisible();
-  await expect(page.locator("#title")).toHaveText("Sample rail systems");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   const promise = page.waitForEvent("download");
-  await page.locator("#export").click();
+  await mapMenu(page, "Export map file");
   const download = await promise;
   expect(download.suggestedFilename()).toBe("sample-rail.maptory.json");
   const path = await download.path();
@@ -138,21 +142,21 @@ test("unrelated package generates its own layers, map hits, filters, legend and 
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await file(page, sample);
-  await expect(page.locator("#title")).toHaveText("Field survey");
+  await expect(page.locator("#workspace-name")).toHaveText("Field survey");
   await expect(page.locator("#count")).toHaveText("6 / 6");
-  await expect(page.locator("#legend")).toContainText("Survey station");
+  await openSource(page, "Field survey");
+  await expect(page.locator(".source-key")).toContainText("Survey station");
+  await page.getByLabel("Sites", { exact: true }).uncheck();
+  await expect(page.locator("#count")).toHaveText("4 / 6");
+  await openLayer(page, "Transects");
   await expect(
     page.getByRole("combobox", { name: "City", exact: true }),
   ).toHaveCount(0);
-  await page.locator("#toggle-layers").click();
-  await page.getByLabel("Sites", { exact: true }).uncheck();
-  await page.getByLabel("Close layers").click();
-  await expect(page.locator("#count")).toHaveText("4 / 6");
   await page.getByLabel("Observation type").selectOption("Observation");
   await expect(page.locator("#count")).toHaveText("1 / 6");
   // A click during the fit animation would stop it short of the free map area.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.locator("#fit").click();
+  await page.locator("#fit-workspace").click();
   const canvas = page.locator("canvas.maplibregl-canvas");
   await expect(canvas).toBeVisible();
   await expect(async () => {
@@ -175,7 +179,7 @@ test("unrelated package generates its own layers, map hits, filters, legend and 
 test("mobile explorer, search and detail sheet", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("#explorer")).toBeHidden();
-  await page.locator("#browse").click();
+  await page.locator("#toggle-layers").click();
   await page.locator("#search").fill("central interchange");
   await page.locator(".result").first().click();
   await expect(page.locator("#detail")).toBeVisible();
@@ -263,10 +267,10 @@ test("previews portable layer styles in the fallback and explains empty filtered
   await page.reload();
   await expect(page.locator("#notice")).toContainText("Basic map view");
   await file(page, sample);
-  await expect(page.locator("#title")).toHaveText("Field survey");
+  await expect(page.locator("#workspace-name")).toHaveText("Field survey");
   await page.locator("#search").fill("no matching record");
-  await expect(page.locator("#no-results")).toContainText("No results match");
-  await expect(page.locator("#fit")).toBeDisabled();
+  await expect(page.locator("#no-results")).toContainText("No layers or records match");
+  await expect(page.locator("#fit-workspace")).toBeDisabled();
   await page.locator("#clear-explorer").focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#search")).toBeFocused();
@@ -275,22 +279,26 @@ test("previews portable layer styles in the fallback and explains empty filtered
 
   const line = page.locator('#map svg [data-key="s2"]');
   await expect(line).toHaveAttribute("stroke-width", "8");
-  await page.locator("#studio-open").click();
-  await page.locator("#studio-tab-layers").click();
-  const style = page.locator(".layer-style").filter({ hasText: "Transects style" });
-  await style.locator("summary").click();
-  await style.getByLabel("Line width (px)").fill("3");
-  await style.getByLabel("Opacity (0–1)").fill("0.5");
-  await style.getByRole("button", { name: "Preview the style" }).click();
-  const preview = page.locator('#map svg [data-key="s2"]');
-  await expect(preview).toHaveAttribute("stroke-width", "3");
-  await expect(preview).toHaveAttribute("stroke-opacity", "0.5");
-  await page.locator("#apply-studio").click();
+  // Layer options change the map at once; Undo takes the change back.
+  await openSource(page, "Field survey");
+  await page.getByRole("button", { name: "Transects: layer options" }).click();
+  const options = page.getByRole("dialog", { name: "Transects: layer options" });
+  await options.getByLabel("Line width").fill("3");
+  await options.getByLabel("Line width").dispatchEvent("change");
   await expect(line).toHaveAttribute("stroke-width", "3");
+  await options.getByLabel("Opacity").evaluate(node => {
+    node.value = "0.5";
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+    node.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(line).toHaveAttribute("stroke-opacity", "0.5");
+  await page.keyboard.press("Escape");
   const pending = page.waitForEvent("download");
-  await page.locator("#export").click();
+  await mapMenu(page, "Export map file");
   const result = JSON.parse(await readFile(await (await pending).path(), "utf8"));
   expect(result.layers.find(layer => layer.id === "Transects").style).toMatchObject({ size: 3, opacity: 0.5 });
+  // Undo takes back the last change, the opacity.
   await page.locator("#undo-studio").click();
-  await expect(line).toHaveAttribute("stroke-width", "8");
+  await expect(line).not.toHaveAttribute("stroke-opacity", "0.5");
+  await expect(line).toHaveAttribute("stroke-width", "3");
 });

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { addFiles, mapMenu, openSource, sourceMenu } from "./helpers.js";
 import { readFile } from "node:fs/promises";
 
 const packageFile = title => ({
@@ -45,21 +46,18 @@ function snapshot(page, replacement) {
   }, replacement);
 }
 
-const title = page => page.locator("#title");
+const title = page => page.locator("#workspace-name");
 const importPackage = (page, name) => page.locator("#file").setInputFiles(packageFile(name));
 const studio = page => page.locator("#studio");
-const openStudio = page => page.locator("#studio-open").click();
 const apply = page => page.locator("#apply-studio").click();
-const remove = (page, name) => studio(page).getByRole("button", {
-  name: name + ": remove the source", exact: true,
-}).click();
+const remove = (page, name) => sourceMenu(page, name, "Remove");
 const retry = page => page.locator("#storage-retry");
 
 test.beforeEach(async ({ page }) => {
   await page.route("https://tiles.openfreemap.org/**", route => route.abort());
 });
 
-test("restores active source and rapid viewer visibility changes while discarding drafts and search", async ({ page }) => {
+test("restores the open source and rapid visibility changes while discarding drafts and search", async ({ page }) => {
   await page.addInitScript(() => {
     const nativeText = File.prototype.text;
     File.prototype.text = async function () {
@@ -74,18 +72,16 @@ test("restores active source and rapid viewer visibility changes while discardin
   await expect(title(page)).toHaveText("Sample rail systems");
   expect(await snapshot(page)).toBeNull();
 
-  await openStudio(page);
-  await page.locator("#studio-file").setInputFiles({
+  await addFiles(page, {
     name: "Visits.csv", mimeType: "text/csv",
     buffer: Buffer.from("name,lat,lon,note\nPark,40,28,Original\nUnknown,,,Keep this unmapped row"),
   });
   await expect(page.locator("#apply-studio")).toBeDisabled();
   await page.waitForFunction(() => typeof window.completeStudioImport === "function");
   await page.evaluate(() => window.completeStudioImport());
-  await expect(page.locator("#source-count")).toHaveText("2 sources");
+  await expect(page.locator(".record-source").filter({ hasText: "Visits" })).toContainText("1 on the map");
   await apply(page);
-  const sourceId = await page.locator("#active-source").selectOption({ label: "Visits" });
-  await page.locator("#toggle-layers").click();
+  await openSource(page, "Visits");
   const layer = page.locator("#layers").getByRole("checkbox", { name: "Visits", exact: true });
   await layer.evaluate(checkbox => {
     checkbox.click();
@@ -93,11 +89,10 @@ test("restores active source and rapid viewer visibility changes while discardin
     checkbox.click();
   });
   await expect(layer).not.toBeChecked();
-  await page.locator("#layer-panel").getByRole("button", { name: "Close layers" }).click();
 
   const saved = await snapshot(page);
-  expect(saved.activeSourceId).toBe(sourceId[0]);
-  const visits = saved.project.sources.find(source => source.id === sourceId[0]);
+  const visits = saved.project.sources.find(source => source.dataset.title === "Visits");
+  expect(saved.activeSourceId).toBe(visits.id);
   expect(visits.dataset.layers[0].visible).toBe(false);
   expect(visits.dataset.records.rows["1"].note).toBe("Keep this unmapped row");
   expect(visits.dataset.data.features[0]).toMatchObject({
@@ -105,18 +100,20 @@ test("restores active source and rapid viewer visibility changes while discardin
     properties: { note: "Original" },
   });
 
+  // A search and a draft left in Review are not saved.
   await page.locator("#search").fill("transient search");
-  await openStudio(page);
-  await remove(page, "Sample rail systems");
-  await studio(page).getByRole("button", { name: "Close", exact: true }).click();
+  await addFiles(page, packageFile("Draft"));
+  await expect(page.locator(".record-source").filter({ hasText: "Draft" })).toContainText("1 on the map");
+  page.once("dialog", dialog => dialog.accept());
+  await studio(page).getByRole("button", { name: "Close Review" }).click();
+  await expect(studio(page)).toBeHidden();
   expect(await snapshot(page)).toEqual(saved);
 
   await page.reload();
-  await expect(title(page)).toHaveText("Visits");
-  await expect(page.locator("#active-source")).toHaveValue(sourceId[0]);
+  await expect(title(page)).toHaveText("Untitled map");
+  await expect(page.locator(".source-expand", { hasText: "Visits" })).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#search")).toHaveValue("");
-  await expect(page.locator("#count")).toHaveText("0 / 1");
-  await page.locator("#toggle-layers").click();
+  await expect(page.locator("#count")).toHaveText("1,791 / 1,792");
   await expect(layer).not.toBeChecked();
 });
 
@@ -131,10 +128,8 @@ test("persists an intentionally empty workspace and a committed undo on the fall
   await page.goto("/");
   await expect(page.locator("#notice")).toContainText("Basic map view");
   await expect(title(page)).toHaveText("Sample rail systems");
-  await openStudio(page);
   await remove(page, "Sample rail systems");
-  await apply(page);
-  await expect(title(page)).toHaveText("Empty workspace");
+  await expect(title(page)).toHaveText("Empty map");
   expect(await snapshot(page)).toMatchObject({ activeSourceId: null, project: { sources: [] } });
   await page.locator("#undo-studio").click();
   expect((await snapshot(page)).project.sources[0].dataset.title).toBe("Sample rail systems");
@@ -146,13 +141,13 @@ test("persists an intentionally empty workspace and a committed undo on the fall
     sampleRequests.push(route.request().url());
     return route.abort();
   });
-  await openStudio(page);
   await remove(page, "Sample rail systems");
-  await apply(page);
   await page.reload();
-  await expect(title(page)).toHaveText("Empty workspace");
+  await expect(title(page)).toHaveText("Empty map");
   await expect(page.locator("#empty-workspace")).toBeVisible();
+  await page.locator("#workspace-name").click();
   await expect(page.locator("#export")).toBeDisabled();
+  await page.keyboard.press("Escape");
   expect(sampleRequests).toEqual([]);
   expect(await snapshot(page)).toMatchObject({ activeSourceId: null, project: { sources: [] } });
 });
@@ -178,8 +173,8 @@ test("orders startup and overlapping top-level imports", async ({ page }) => {
   await page.goto("/");
   try {
     await expect(title(page)).toHaveText("Loading data…");
-    await expect(page.locator("#open")).toBeDisabled();
-    await expect(page.locator("#studio-open")).toBeDisabled();
+    await expect(page.locator("#workspace-name")).toBeDisabled();
+    await expect(page.locator("#add-data")).toBeDisabled();
   } finally {
     releaseSample();
   }
@@ -217,7 +212,7 @@ test("keeps the previous snapshot on failed writes and retries the in-memory wor
   await expect(page.locator("#storage-message")).toContainText("could not be saved");
   expect(await snapshot(page)).toEqual(saved);
   const download = page.waitForEvent("download");
-  await page.locator("#export").click();
+  await mapMenu(page, "Export map file");
   const exported = testInfo.outputPath("export.maptory.json");
   await (await download).saveAs(exported);
   expect(JSON.parse(await readFile(exported, "utf8")).title).toBe("Unsaved");
@@ -236,7 +231,7 @@ test("preserves an unreadable snapshot until replacement is confirmed", async ({
   await snapshot(page, unreadable);
   await page.reload();
   await expect(page.locator("#storage-message")).toContainText("could not be read");
-  await expect(title(page)).toHaveText("Empty workspace");
+  await expect(title(page)).toHaveText("Empty map");
 
   await importPackage(page, "Replacement");
   await expect(title(page)).toHaveText("Replacement");

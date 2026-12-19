@@ -43,6 +43,7 @@ The demos span several continents and kinds of data. They are built by `tools/bu
 
 - Files you open are parsed in the browser. The workspace is saved in IndexedDB for that browser profile and address. Use **Export** to keep a backup or to move it elsewhere.
 - The only network traffic is the basemap. Tiles, fonts and sprites come from [OpenFreeMap](https://openfreemap.org), which serves OpenStreetMap data. If the basemap is unavailable, your data is still drawn.
+- The Satellite and Hybrid basemaps (the map button under the zoom controls) load [Sentinel-2 cloudless 2025](https://s2maps.eu) imagery by EOX IT Services GmbH, which contains modified Copernicus Sentinel data. EOX allows non-commercial use with this credit; a commercial deployment needs an EOX licence. When either is on, the area you view is requested from EOX.
 - The optional assistant (below) is the one feature that sends data to an outside service, and only when you use it.
 
 ## Working with data

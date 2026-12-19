@@ -16,6 +16,10 @@ const CONVERSATION_KEY = "maptory.assistant.conversation";
 const MODEL_KEY = "maptory.assistant.model";
 const MODEL_LABELS = { "": "Default", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 const MAX_ATTACHMENT = 20 * 1024 * 1024, MAX_DOWNLOAD = 50 * 1024 * 1024;
+// Touch keyboards have no Shift+Enter, so Enter adds a line there and Send sends; focusing the field would also
+// raise the keyboard over the sheet.
+const coarse = () => matchMedia("(pointer: coarse)").matches;
+const STOP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>';
 const PLACEHOLDER = { map: "Ask something about the map…", web: "What data are you looking for? E.g. parks in Lisbon" };
 
 export function initAssistant({ context, applyView, reviewProposal, reviewMapping, reviewRepair, onLayout = () => {} }) {
@@ -47,25 +51,78 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
   opener.hidden = false;
 
   const setStatus = text => { status.textContent = text; };
+  // While a reply runs, Send becomes Stop.
+  const sendIcon = sendButton.innerHTML;
+  let stopped = false;
   function setBusy(busy) {
-    sendButton.disabled = busy || available === false;
+    sendButton.disabled = !busy && available === false;
+    sendButton.innerHTML = busy ? STOP_ICON : sendIcon;
+    sendButton.ariaLabel = sendButton.title = busy ? "Stop the reply" : "Send";
+    sendButton.classList.toggle("stopping", busy);
     panel.setAttribute("aria-busy", String(busy));
     setStatus(busy ? "Claude is replying…" : "");
   }
+  // Stops the running reply and says so in the conversation, so a closed panel never drops a reply silently.
+  function stop() {
+    if (!pending) return;
+    stopped = true;
+    pending.abort();
+  }
+  function aborted(error) {
+    if (error.name !== "AbortError") bubble("error", error.message);
+    else if (stopped) bubble("stopped", "Reply stopped.", false);
+    stopped = false;
+  }
 
-  async function checkStatus() {
-    if (available) return;
+  // Until Claude Code is installed and signed in, the panel shows the steps that are left instead of the chat.
+  function showSetup(steps) {
+    const setup = el("assistant-setup");
+    const ready = Object.values(steps).every(Boolean);
+    setup.hidden = ready;
+    panel.classList.toggle("setting-up", !ready);
+    let next = true;
+    for (const [id, done] of Object.entries(steps)) {
+      const step = el("setup-" + id);
+      step.dataset.state = done ? "done" : next ? "next" : "waiting";
+      step.querySelector(".setup-mark").textContent = done ? "✓" : "";
+      step.querySelector("small").hidden = done || !next;
+      step.ariaLabel = `${step.querySelector("strong").textContent}: ${done ? "done" : "not yet"}`;
+      if (!done) next = false;
+    }
+  }
+  async function checkStatus(force = false) {
+    if (available && !force) return;
     try {
       const response = await fetch(ROUTE + "/status", { headers: HEADERS });
       const data = await response.json();
-      available = data.ok === true;
-      if (!available) setStatus(data.error || "Claude Code was not found.");
+      // signedIn is null when Claude Code could not say; the first reply then reports it.
+      available = data.ok === true && data.signedIn !== false;
+      showSetup({ server: true, install: data.ok === true, login: available });
     } catch {
       available = false;
-      setStatus("The assistant only works on the local maptory development server.");
+      showSetup({ server: false, install: false, login: false });
     }
     sendButton.disabled = available === false;
   }
+  el("setup-check").onclick = async () => {
+    const button = el("setup-check");
+    button.disabled = true;
+    await checkStatus(true);
+    button.disabled = false;
+    // The status line keeps whatever it said (a restored conversation, say) unless the check has news.
+    if (available) {
+      setStatus("");
+      (coarse() ? el("assistant-close") : input).focus();
+    } else setStatus("Not ready yet.");
+  };
+  el("setup-copy").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(el("setup-login-command").textContent);
+      setStatus("Copied: claude auth login");
+    } catch {
+      setStatus("The command could not be copied. Select it and copy it by hand.");
+    }
+  };
 
   function bubble(role, text, record = true) {
     if (record) {
@@ -90,7 +147,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
     const open = document.createElement("button");
     open.type = "button";
     open.className = "link-button";
-    open.textContent = "Review in Studio";
+    open.textContent = "Review the change";
     open.onclick = () => {
       try {
         checkProposal(action, context().project, revision);
@@ -110,7 +167,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
     const open = document.createElement("button");
     open.type = "button";
     open.className = "link-button";
-    open.textContent = "Review in Studio";
+    open.textContent = "Review the change";
     open.onclick = () => {
       try {
         checkMapping(action, context().project, revision);
@@ -141,7 +198,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
     const open = document.createElement("button"), save = document.createElement("button");
     open.type = save.type = "button";
     open.className = save.className = "link-button";
-    open.textContent = "Review in Studio";
+    open.textContent = "Review the change";
     save.textContent = "Download the fixed CSV";
     open.onclick = () => {
       try {
@@ -289,7 +346,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
       if (file.size > MAX_ATTACHMENT) throw Error("Files attached to the assistant can be at most 20 MB.");
       const dataset = readSource(file.name, await file.text());
       if (!dataset.metadata?.tableMapping)
-        throw Error("This file is already located map data. Add it from Studio; the assistant fixes tables.");
+        throw Error("This file is already located map data. Add it with Add data; the assistant fixes tables.");
       attachment = { id: "att-" + dataset.id.slice(0, 8), name: file.name, pending: true, dataset };
       showAttachment();
       input.focus();
@@ -366,7 +423,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
       conversation.messages.at(-1).actions = [...reply.querySelectorAll(".assistant-action > span")].map(span => span.textContent);
       log.scrollTop = log.scrollHeight;
     } catch (error) {
-      if (error.name !== "AbortError") bubble("error", error.message);
+      aborted(error);
     } finally {
       pending = null;
       setBusy(false);
@@ -401,7 +458,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
       conversation.messages.at(-1).actions = labels;
       log.scrollTop = log.scrollHeight;
     } catch (error) {
-      if (error.name !== "AbortError") bubble("error", error.message);
+      aborted(error);
     } finally {
       pending = null;
       setBusy(false);
@@ -465,7 +522,7 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
         const review = document.createElement("button");
         review.type = "button";
         review.className = "link-button";
-        review.textContent = "Review in Studio";
+        review.textContent = "Review the change";
         review.onclick = () => reviewRepair({ sourceId: null, dataset: attachment?.dataset.id === dataset.id ? attachment.dataset : dataset });
         row.prepend(review);
         if (dataset.metadata.tableMapping) {
@@ -554,7 +611,9 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
       remove.onclick = async () => {
         await deleteConversation(past.id).catch(() => {});
         if (past.id === conversation?.id) startNew();
-        renderHistory();
+        await renderHistory();
+        // The deleted row's button is gone; keep focus inside the list.
+        (historyList.querySelector("button") ?? historyButton).focus();
       };
       item.append(openPast, remove);
       historyList.append(item);
@@ -586,14 +645,22 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
     document.body.classList.add("assisting");
     renderStarters();
     checkStatus();
-    input.focus();
+    if (!coarse()) input.focus();
+    onLayout();
+  }
+  // Hides the panel without stopping a reply that is still coming (on a phone, when another sheet opens).
+  function hide() {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    opener.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("assisting");
     onLayout();
   }
   function close() {
     panel.hidden = true;
     opener.setAttribute("aria-expanded", "false");
     document.body.classList.remove("assisting");
-    pending?.abort();
+    stop();
     dropSnapshot();
     opener.focus();
     onLayout();
@@ -650,10 +717,11 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
   };
   form.onsubmit = event => {
     event.preventDefault();
-    ask(input.value);
+    if (pending) stop();
+    else ask(input.value);
   };
   input.onkeydown = event => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !coarse()) {
       event.preventDefault();
       ask(input.value);
     }
@@ -664,4 +732,5 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
       close();
     }
   });
+  return { hide };
 }

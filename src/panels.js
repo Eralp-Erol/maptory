@@ -8,124 +8,252 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
-function block(root, title) {
-  root.replaceChildren();
-  const section = el("section", undefined, "block");
-  section.append(el("h3", title));
-  root.append(section);
-  return section;
-}
-const estimateCount = dataset => dataset.data.features.reduce((count, f) => count + (f.properties?.["maptory:location"] === "estimated" ? 1 : 0), 0);
+export const estimateCount = dataset => dataset.data.features.reduce((count, f) => count + (f.properties?.["maptory:location"] === "estimated" ? 1 : 0), 0);
 
-export function layerControls(project, setSourceVisibility, setLayerVisibility, setGroupVisibility, removeEstimates, setEstimateVisibility) {
-  const root = $("layers");
-  root.replaceChildren();
-  // Workspace groups span sources, so they are toggled here, live, like any layer.
-  const named = project.groups.map(group => ({
-    group,
-    members: project.sources.flatMap(source => source.dataset.layers.filter(layer => layer.group === group)),
-  })).filter(entry => entry.members.length);
-  if (named.length && setGroupVisibility) {
-    const section = el("fieldset", undefined, "viewer-source");
-    section.append(el("legend", "Groups"));
-    for (const { group, members } of named) {
-      const row = el("label", undefined, "option");
-      const box = el("input");
-      box.type = "checkbox";
-      box.checked = members.some(layer => layer.visible !== false);
-      box.ariaLabel = group + ": show the group";
-      box.onchange = () => setGroupVisibility(group, box.checked);
-      row.append(box, group);
-      section.append(row);
-    }
-    root.append(section);
-  }
-  for (const source of project.sources) {
-    const section = el("fieldset", undefined, "viewer-source");
-    section.append(el("legend", source.dataset.title));
-    function checkbox(text, checked, change) {
-      const row = el("label", undefined, "option");
-      const box = el("input");
-      box.type = "checkbox";
-      box.checked = checked;
-      box.onchange = () => change(box.checked);
-      row.append(box, text);
-      return row;
-    }
-    const sourceToggle = checkbox("Show the source", source.visible !== false, visible =>
-      setSourceVisibility(source.id, visible),
-    );
-    sourceToggle.querySelector("input").ariaLabel = source.dataset.title + ": show the source";
-    section.append(sourceToggle);
-    // Estimates inside ordinary layers (no separate estimate layer) get their own switch and removal.
-    const estimates = estimateCount(source.dataset);
-    if (estimates && !source.dataset.layers.some(layer => layer.id === "estimated")) {
-      const toggle = checkbox(`Show estimated locations (${estimates.toLocaleString("en")})`, source.showEstimates !== false,
-        visible => setEstimateVisibility?.(source.id, visible));
-      toggle.insertBefore(legendSwatch({ symbol: "ring", color: "rgb(var(--ink-muted))" }), toggle.lastChild);
-      section.append(toggle);
-      if (removeEstimates) {
-        const remove = el("button", "Remove the estimates", "link-button estimate-remove");
-        remove.type = "button";
-        remove.ariaLabel = `${source.dataset.title}: remove estimated locations`;
-        remove.onclick = () => removeEstimates(source.id);
-        section.append(remove);
-      }
-    }
-    const groups = new Map();
-    for (const layer of source.dataset.layers) {
-      if (layer.group && !groups.has(layer.group)) {
-        const group = el("fieldset");
-        group.append(el("legend", layer.group));
-        section.append(group);
-        groups.set(layer.group, group);
-      }
-      const row = checkbox(layer.label, layer.visible !== false,
-        visible => setLayerVisibility(source.id, layer.id, visible));
-      row.insertBefore(legendSwatch(symbol(layer)), row.lastChild);
-      (groups.get(layer.group) ?? section).append(row);
-      if (layer.id === "estimated" && removeEstimates && source.dataset.metadata?.assistantEstimates?.length) {
-        const remove = el("button", "Remove the estimates", "link-button estimate-remove");
-        remove.type = "button";
-        remove.ariaLabel = `${source.dataset.title}: remove estimated locations`;
-        remove.onclick = () => removeEstimates(source.id);
-        (groups.get(layer.group) ?? section).append(remove);
-      }
-    }
-    root.append(section);
-  }
+const EYE = '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+export function icon(paths) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = paths;
+  return svg;
 }
-
-export function controls(d, facets, refresh) {
-  $("groups").replaceChildren();
-  $("filters").replaceChildren();
-  if (d.filters.length) {
-    const filters = block($("filters"), "Filters");
-    for (const f of d.filters) {
-      const join = d.details.related?.find(j => j.field === f.field);
-      if (join) {
-        groupControls(d, f, join, facets, refresh);
-        continue;
-      }
-      const row = el("label", undefined, "filter"),
-        input = el("select");
-      input.append(new Option("All", ""));
-      for (const o of options(d, f)) input.append(new Option(o.label, o.value));
-      input.value = facets.get(f.field)?.values().next().value ?? "";
-      input.onchange = () => {
-        if (input.value) facets.set(f.field, new Set([input.value]));
-        else facets.delete(f.field);
-        refresh();
-      };
-      const label = el("span", f.label);
-      label.title = f.label;
-      row.append(label, input);
-      filters.append(row);
+// A visibility switch: a real checkbox, drawn as an eye. Without text it is the eye alone, named by `name`.
+export function eyeToggle(text, checked, change, name) {
+  const row = el("label", undefined, "option eye-option");
+  const box = el("input", undefined, "eye");
+  box.type = "checkbox";
+  box.checked = checked;
+  if (name) box.ariaLabel = name;
+  box.onchange = () => change(box.checked);
+  const mark = el("span", undefined, "eye-mark");
+  mark.append(icon(EYE + '<path class="slash" d="m3 3 18 18"/>'));
+  row.append(box, mark);
+  if (text instanceof Node) row.append(text);
+  else if (text) row.append(el("span", text, "layer-name"));
+  return row;
+}
+// Fields that make a readable colour key: two to twelve distinct short values on this layer's records.
+export function colorFields(dataset, layer) {
+  const found = new Map();
+  let seen = 0;
+  for (const feature of dataset.data.features) {
+    if (!belongs(feature, layer)) continue;
+    if (++seen > 5000) break;
+    for (const [key, value] of Object.entries(feature.properties ?? {})) {
+      if (key.startsWith("maptory:") || value == null || typeof value === "object") continue;
+      const text = String(value);
+      if (!text || text.length > 40) continue;
+      let set = found.get(key);
+      if (!set) found.set(key, set = new Set());
+      if (set.size <= 12) set.add(text);
     }
   }
+  return [...found].filter(([, set]) => set.size >= 2 && set.size <= 12).map(([key, set]) => ({ field: key, values: [...set].sort((a, b) => a.localeCompare(b)) }));
+}
+const DEFAULT_OPACITY = { Point: 1, LineString: 1, Polygon: 0.4 };
+const DEFAULT_SIZE = { Point: 5, LineString: 2 };
+const opened = new Set();
+let controlCount = 0;
+// Control ids restart with each render of the panel, so a re-render gives the same control the same id.
+export function resetControlIds() {
+  controlCount = 0;
+}
+export function categories(layer) {
+  const { colorField, colors } = layer.style;
+  return colorField && colors ? Object.entries(colors) : [];
+}
+export function styleOptions(source, layer, actions) {
+  const { style, geometry } = layer;
+  const box = el("div", undefined, "layer-options");
+  const idBase = "layer-option-" + (++controlCount);
+  function field(text, input) {
+    input.id = idBase + "-" + box.children.length;
+    input.dataset.focus = `${source.id}|${layer.id}|${text}`;
+    const label = el("label", text);
+    label.htmlFor = input.id;
+    const row = el("div", undefined, "layer-field");
+    row.append(label, input);
+    box.append(row);
+    return input;
+  }
+  const restyle = (change, final) => actions.restyle(source.id, layer.id, { ...style, ...change }, final);
+  const ring = style.marker === "ring";
+  if (!ring) {
+    const by = field("Colour by", el("select"));
+    by.append(new Option("One colour", ""));
+    const choices = colorFields(source.dataset, layer);
+    if (style.colorField && !choices.some(choice => choice.field === style.colorField))
+      choices.unshift({ field: style.colorField, values: null });
+    for (const choice of choices) by.append(new Option(choice.field, choice.field));
+    by.value = style.colorField ?? "";
+    by.onchange = () => {
+      const choice = choices.find(item => item.field === by.value);
+      if (!choice) {
+        const { colorField, colors, ...rest } = style;
+        actions.restyle(source.id, layer.id, rest, true, { legend: true });
+      } else if (choice.values) {
+        const colors = Object.fromEntries(choice.values.map((value, index) => [value, actions.palette(index)]));
+        actions.restyle(source.id, layer.id, { ...style, colorField: choice.field, colors }, true, { legend: true });
+      }
+    };
+  }
+  if (!style.colorField || ring) {
+    const color = field("Colour", el("input"));
+    color.type = "color";
+    color.value = style.color;
+    color.oninput = () => restyle({ color: color.value }, false);
+    color.onchange = () => actions.restyle(source.id, layer.id, { ...style, color: color.value }, true, { legend: true });
+  }
+  const opacity = field("Opacity", el("input"));
+  opacity.type = "range";
+  opacity.min = 0.05;
+  opacity.max = 1;
+  opacity.step = 0.05;
+  opacity.value = style.opacity ?? DEFAULT_OPACITY[geometry];
+  opacity.oninput = () => restyle({ opacity: opacity.valueAsNumber }, false);
+  opacity.onchange = () => restyle({ opacity: opacity.valueAsNumber }, true);
+  if (geometry !== "Polygon" && !style.zoomSizes) {
+    const size = field(geometry === "Point" ? "Point size" : "Line width", el("input"));
+    size.type = "range";
+    size.min = 1;
+    size.max = 24;
+    size.step = 1;
+    size.value = style.size ?? DEFAULT_SIZE[geometry];
+    size.oninput = () => restyle({ size: size.valueAsNumber }, false);
+    size.onchange = () => restyle({ size: size.valueAsNumber }, true);
+  }
+  const buttons = el("div", undefined, "layer-actions");
+  for (const [text, run, name] of [
+    ["Zoom to", () => actions.zoomTo(source.id, layer.id), `${layer.label}: zoom to the layer`],
+    ["Move up", () => actions.move(source.id, layer.id, 1), `${layer.label}: draw above the next layer`],
+    ["Move down", () => actions.move(source.id, layer.id, -1), `${layer.label}: draw below the previous layer`],
+  ]) {
+    const button = el("button", text, "link-button");
+    button.type = "button";
+    button.ariaLabel = name;
+    button.dataset.focus = `${source.id}|${layer.id}|${text}`;
+    button.onclick = run;
+    buttons.append(button);
+  }
+  box.append(buttons);
+  return box;
+}
+// A ⋯ button opens its options as a popover over the map, beside the panel. On a phone it rises from above
+// the dock instead. Open popovers survive the panel's re-renders, so a slider can be dragged and let go.
+const compactPopovers = matchMedia("(max-width: 700px)");
+let shown = null;
+export function placeOptions() {
+  if (!shown?.panel.isConnected || !shown.panel.matches(":popover-open")) return;
+  const { panel, button } = shown;
+  if (compactPopovers.matches) {
+    panel.style.left = panel.style.top = "";
+    return;
+  }
+  const side = button.closest("#explorer")?.getBoundingClientRect() ?? button.getBoundingClientRect();
+  if (!button.isConnected) return;
+  const anchor = button.getBoundingClientRect();
+  const dock = document.querySelector(".shell-dock")?.getBoundingClientRect();
+  const floor = (dock?.top ?? innerHeight) - 8;
+  panel.style.left = Math.min(side.right + 8, innerWidth - panel.offsetWidth - 8) + "px";
+  panel.style.top = Math.max(8, Math.min(anchor.top - 6, floor - panel.offsetHeight)) + "px";
+}
+addEventListener("resize", placeOptions);
+compactPopovers.addEventListener("change", placeOptions);
+export function disclosure(key, name, panel, title) {
+  const button = el("button", undefined, "shell-icon-button layer-more");
+  button.dataset.focus = "more|" + key;
+  button.type = "button";
+  button.ariaLabel = name;
+  button.append(icon('<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>'));
+  panel.id = "layer-panel-" + (++controlCount);
+  panel.popover = "auto";
+  panel.setAttribute("role", "dialog");
+  panel.ariaLabel = name;
+  const head = el("div", undefined, "layer-options-head");
+  const close = el("button", "×", "shell-icon-button");
+  close.type = "button";
+  close.ariaLabel = "Close";
+  close.onclick = () => {
+    panel.hidePopover();
+    button.focus();
+  };
+  head.append(el("strong", title), close);
+  panel.prepend(head);
+  button.popoverTargetElement = panel;
+  button.setAttribute("aria-controls", panel.id);
+  button.setAttribute("aria-expanded", "false");
+  // beforetoggle runs at once, so a re-render right after the click still knows the popover is open. Removing
+  // an open popover from the page fires neither event, which keeps it in the set for the next render.
+  panel.addEventListener("beforetoggle", event => {
+    if (!panel.isConnected) return;
+    if (event.newState === "open") {
+      opened.clear();
+      opened.add(key);
+    } else {
+      opened.delete(key);
+    }
+  });
+  panel.addEventListener("toggle", event => {
+    if (!panel.isConnected) return;
+    const open = event.newState === "open";
+    button.setAttribute("aria-expanded", String(open));
+    if (open) {
+      shown = { panel, button };
+      placeOptions();
+    } else if (shown?.panel === panel) {
+      shown = null;
+    }
+  });
+  // Reopen after a re-render once the new popover is in the document.
+  if (opened.has(key)) queueMicrotask(() => {
+    if (!panel.isConnected || panel.matches(":popover-open")) return;
+    panel.showPopover();
+  });
+  return button;
 }
 
-function symbol(layer) {
+// Filters for one source, shown on its open layer: the package's own filter fields, then short categorical fields
+// of the layer. A joined field (such as a line with its own record) gets a searchable list instead of a menu.
+export function filterFields(d, layer) {
+  const fields = [...d.filters];
+  if (layer) for (const { field } of colorFields(d, layer))
+    if (!fields.some(f => f.field === field) && fields.length < 8) fields.push({ field, label: field });
+  return fields;
+}
+export function filterControls(container, groupsContainer, d, layer, facets, refresh) {
+  container.replaceChildren();
+  groupsContainer.replaceChildren();
+  const fields = filterFields(d, layer);
+  if (!fields.length) return;
+  const filters = el("section", undefined, "block");
+  filters.append(el("h3", "Filters"));
+  for (const f of fields) {
+    const join = d.details.related?.find(j => j.field === f.field);
+    if (join) {
+      groupControls(groupsContainer, d, f, join, facets, refresh);
+      continue;
+    }
+    const row = el("label", undefined, "filter"),
+      input = el("select");
+    input.dataset.focus = `filter|${d.id}|${f.field}`;
+    input.append(new Option("All", ""));
+    for (const o of options(d, f)) input.append(new Option(o.label, o.value));
+    input.value = facets.get(f.field)?.values().next().value ?? "";
+    input.onchange = () => {
+      if (input.value) facets.set(f.field, new Set([input.value]));
+      else facets.delete(f.field);
+      refresh();
+    };
+    const label = el("span", f.label);
+    label.title = f.label;
+    row.append(label, input);
+    filters.append(row);
+  }
+  if (filters.childElementCount > 1) container.append(filters);
+}
+
+export function symbol(layer) {
   return {
     label: layer.label,
     color: layer.style.color,
@@ -135,7 +263,7 @@ function symbol(layer) {
   };
 }
 
-function legendSwatch(entry) {
+export function legendSwatch(entry) {
   const swatch = el("span", undefined, "swatch " + entry.symbol);
   swatch.setAttribute("aria-hidden", "true");
   swatch.style.setProperty("--swatch", entry.color);
@@ -143,35 +271,8 @@ function legendSwatch(entry) {
   return swatch;
 }
 
-export function workspaceLegend(project) {
-  const root = $("legend");
-  root.replaceChildren();
-  const sources = project.sources.filter(source =>
-    source.visible !== false && source.dataset.layers.some(layer => layer.visible !== false),
-  );
-  if (!sources.length) return;
-  const legend = block(root, "Legend");
-  for (const source of sources) {
-    const d = source.dataset;
-    const group = el("div", undefined, "legend-source");
-    if (project.sources.length > 1) group.append(el("h4", d.title));
-    for (const entry of d.legend ?? d.layers.map(symbol)) {
-      const layer = d.layers.find(layer => layer.label === entry.label);
-      if (layer?.visible === false) continue;
-      const style = layer ? { ...entry, color: layer.style.color, opacity: layer.style.opacity } : entry;
-      const row = el("div", undefined, "option");
-      row.append(legendSwatch(style), entry.label);
-      group.append(row);
-    }
-    if (source.showEstimates !== false && !d.layers.some(layer => layer.id === "estimated") && estimateCount(d)) {
-      const row = el("div", undefined, "option");
-      row.append(legendSwatch({ symbol: "ring", color: "rgb(var(--ink-muted))" }), "Estimated location (OpenStreetMap)");
-      group.append(row);
-    }
-    legend.append(group);
-  }
-}
-function groupControls(dataset, filter, join, facets, refresh) {
+const groupSearches = new Map();
+function groupControls(root, dataset, filter, join, facets, refresh) {
   const section = el("section", undefined, "block");
   const entries = options(dataset, filter);
   const records = dataset.records[join.table];
@@ -179,6 +280,9 @@ function groupControls(dataset, filter, join, facets, refresh) {
   const buttons = [];
   const search = el("input");
   search.type = "search";
+  // The panel is drawn again after each change; the typed text and the focused row carry over.
+  search.dataset.focus = `group-search|${dataset.id}|${filter.field}`;
+  search.value = groupSearches.get(search.dataset.focus) ?? "";
   search.placeholder = filter.label + ": search";
   search.setAttribute("aria-label", search.placeholder);
   const actions = el("div", undefined, "group-actions");
@@ -204,7 +308,8 @@ function groupControls(dataset, filter, join, facets, refresh) {
     const record = prop(records, value);
     const title = record?.[join.titleField] || label;
     const button = el("button", undefined, "group-row");
-    button.setAttribute("aria-label", value);
+    button.dataset.focus = `group|${dataset.id}|${filter.field}|${value}`;
+    button.setAttribute("aria-label", String(title));
     button.setAttribute("aria-pressed", String(visible.has(value)));
     const dot = el("span", undefined, "group-color");
     if (/^#[0-9a-f]{6}$/i.test(record?.color)) dot.style.backgroundColor = record.color;
@@ -220,11 +325,13 @@ function groupControls(dataset, filter, join, facets, refresh) {
     buttons.push([value, button]); rows.append(button);
   }
   search.oninput = () => {
+    groupSearches.set(search.dataset.focus, search.value);
     const q = search.value.trim().toLowerCase().replace(/\u0307/g, "");
     for (const [key, button] of buttons) button.hidden = !(key + " " + button.textContent).toLowerCase().replace(/\u0307/g, "").includes(q);
   };
+  if (search.value) search.oninput();
   section.append(el("h3", filter.label), search, actions, rows);
-  $("groups").append(section);
+  root.append(section);
 }
 function content(value) {
   if (Array.isArray(value) && value.length === 1) return content(value[0]);
@@ -242,6 +349,9 @@ function content(value) {
       value,
       Object.keys(value).map((field) => ({ field, label: field })),
     );
+  // Large whole numbers get thousands separators; smaller ones (years, codes) and decimals stay as written.
+  if (typeof value === "number" && Number.isInteger(value) && Math.abs(value) >= 10000)
+    return document.createTextNode(value.toLocaleString("en"));
   return document.createTextNode(String(value ?? ""));
 }
 export function descriptions(object, fields) {
@@ -288,46 +398,6 @@ export function details(d, f) {
   }
   $("detail").hidden = false;
 }
-function resultLayer(d, f, enabled) {
+export function resultLayer(d, f, enabled) {
   return d.layers.find(layer => (!enabled || enabled.has(layer.id)) && belongs(f, layer));
-}
-export function results(d, features, pick, enabled) {
-  const list = $("list");
-  list.replaceChildren();
-  $("count").textContent =
-    features.length.toLocaleString("en") +
-    " / " +
-    d.data.features.length.toLocaleString("en");
-  if (!features.length) return;
-  let offset = 0;
-  function page() {
-    for (const f of features.slice(offset, offset + 30)) {
-      const title = prop(f.properties, d.details.titleField) || String(f.id);
-      const b = el("button", undefined, "result");
-      b.append(el("span", title, "result-title"));
-      // Keep the accessible name the record title; the layer line is a visual cue.
-      b.setAttribute("aria-label", String(title));
-      const layer = resultLayer(d, f, enabled);
-      if (layer) {
-        const meta = el("span", undefined, "result-meta");
-        const dot = el("span", undefined, "result-dot");
-        dot.setAttribute("aria-hidden", "true");
-        dot.style.setProperty("--swatch", symbolColor(f, layer.style));
-        meta.append(dot, document.createTextNode(layer.label));
-        b.append(meta);
-      }
-      b.onclick = () => pick(f);
-      list.append(b);
-    }
-    offset += 30;
-    if (offset < features.length) {
-      const more = el("button", "Show more", "result");
-      more.onclick = () => {
-        more.remove();
-        page();
-      };
-      list.append(more);
-    }
-  }
-  page();
 }

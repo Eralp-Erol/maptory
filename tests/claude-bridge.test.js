@@ -47,12 +47,23 @@ async function serve(options) {
 
 test("the bridge reports the local CLI and a missing one", async () => {
   const found = await serve();
-  assert.deepEqual((await found.request("/status")).body, { ok: true, version: "9.9.9 (Claude Code)" });
+  // Signed in or not is passed on as a yes or no only: never the account's email or organisation.
+  assert.deepEqual((await found.request("/status")).body, { ok: true, version: "9.9.9 (Claude Code)", signedIn: true });
   await found.close();
+  process.env.FAKE_CLAUDE_SIGNED_OUT = "1";
+  try {
+    const signedOut = await serve();
+    const body = (await signedOut.request("/status")).body;
+    assert.deepEqual(body, { ok: true, version: "9.9.9 (Claude Code)", signedIn: false });
+    assert.doesNotMatch(JSON.stringify(body), /example/);
+    await signedOut.close();
+  } finally {
+    delete process.env.FAKE_CLAUDE_SIGNED_OUT;
+  }
   const absent = await serve({ command: "maptory-no-such-claude" });
   const reply = (await absent.request("/status")).body;
   assert.equal(reply.ok, false);
-  assert.match(reply.error, /claude login/);
+  assert.match(reply.error, /claude auth login/);
   await absent.close();
 });
 

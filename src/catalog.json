@@ -1,9 +1,28 @@
 {
   "examples": [
-    { "title": "World countries", "path": "./demos/world-countries.maptory.json" },
-    { "title": "Countries and major cities", "path": "./demos/world-cities.maptory.json" },
-    { "title": "New York City Subway", "path": "./demos/nyc-subway.maptory.json" },
-    { "title": "Vegan places in Berlin", "path": "./demos/berlin-vegan.maptory.json" },
-    { "title": "Ramen shops in Tokyo", "path": "./demos/tokyo-ramen.maptory.json" }
+    {
+      "title": "World countries",
+      "path": "./demos/world-countries.maptory.json"
+    },
+    {
+      "title": "Countries and major cities",
+      "path": "./demos/world-cities.maptory.json",
+      "starter": true
+    },
+    {
+      "title": "New York City Subway",
+      "path": "./demos/nyc-subway.maptory.json",
+      "starter": true
+    },
+    {
+      "title": "Vegan places in Berlin",
+      "path": "./demos/berlin-vegan.maptory.json",
+      "starter": true
+    },
+    {
+      "title": "Ramen shops in Tokyo",
+      "path": "./demos/tokyo-ramen.maptory.json",
+      "starter": true
+    }
   ]
 }

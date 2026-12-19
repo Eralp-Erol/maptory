@@ -1,3 +1,4 @@
+import { newId } from "./id.js";
 // Past Assistant conversations, kept only in this browser's IndexedDB (never with the workspace or an export).
 // Each holds its messages and action summaries as plain text and the Claude session id, so it can be read again
 // and continued. Old actions are never re-applied.
@@ -47,6 +48,6 @@ export const deleteConversation = id => run("readwrite", store => store.delete(i
 export const clearConversations = () => run("readwrite", store => store.clear());
 
 export function newConversation(model) {
-  const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now()) + Math.random().toString(16).slice(2);
+  const id = newId();
   return { id, session: null, title: "", created: Date.now(), updated: Date.now(), model: model || "", sources: [], messages: [] };
 }
