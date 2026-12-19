@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "activeTask": null,
+  "tasks": [
+    {
+      "id": "OS-01",
+      "status": "done",
+      "title": "Open-source readiness: empty first start, open demos, own identity, contained assistant, MIT",
+      "dependsOn": [],
+      "read": [
+        "README.md",
+        "SECURITY.md",
+        "NOTICE.md"
+      ],
+      "acceptance": [
+        "A fresh install starts empty and offers five openly licensed demos across continents; no third-party or personal dataset ships.",
+        "Tests run on a generated fictional fixture; the assistant's only outbound tool is bound to one unmapped row's own words.",
+        "MIT license, third-party and data notices, security model and English README are in place."
+      ],
+      "browser": [
+        "tests/browser/showcases.spec.js",
+        "tests/browser/assistant.spec.js",
+        "tests/browser/viewer.spec.js"
+      ]
+    },
+    {
+      "id": "OS-02",
+      "status": "done",
+      "title": "English-only interface: UI, assistant replies, demo and fixture data; Turkish removed",
+      "dependsOn": [
+        "OS-01"
+      ],
+      "read": [
+        "README.md",
+        "src/assistant-prompt.js",
+        "src/dataset.js"
+      ],
+      "browser": [
+        "tests/browser/assistant.spec.js",
+        "tests/browser/viewer.spec.js",
+        "tests/browser/showcases.spec.js"
+      ],
+      "acceptance": [
+        "All UI strings, assistant replies, demos and test fixtures are English",
+        "Workspaces saved with the old maptory:konum estimate marker still load (migrated in dataset.validate)",
+        "npm run agent:verify -- full passes"
+      ]
+    }
+  ]
+}

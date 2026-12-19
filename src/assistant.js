@@ -1,0 +1,667 @@
+// The Assistant panel: a chat with Claude Code on this computer through the dev-server bridge (tools/claude-bridge.mjs).
+// Replies are rendered as text, never as HTML. Their actions pass checkView before the map changes, and each applied
+// view can be undone from its own row. Conversations are kept as text in this browser's IndexedDB (History), never with
+// the workspace or an export; the tab remembers which one is open, so a reload continues it.
+import { checkMapping, checkProposal, checkRepair, checkView, describeView, viewSummary, workspaceBrief } from "./assistant-contract.js";
+import { readSource, reviewTable } from "./table-import.js";
+import { repairedCsv } from "./repair.js";
+import { clearConversations, deleteConversation, getConversation, listConversations, newConversation, saveConversation } from "./assistant-history.js";
+
+const el = id => document.getElementById(id);
+// The noun for a count: "1 row", "2 rows".
+const noun = (count, one, many = one + "s") => (count === 1 ? one : many);
+const ROUTE = "/__maptory/claude";
+const HEADERS = { "X-Maptory": "1" };
+const CONVERSATION_KEY = "maptory.assistant.conversation";
+const MODEL_KEY = "maptory.assistant.model";
+const MODEL_LABELS = { "": "Default", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
+const MAX_ATTACHMENT = 20 * 1024 * 1024, MAX_DOWNLOAD = 50 * 1024 * 1024;
+const PLACEHOLDER = { map: "Ask something about the map…", web: "What data are you looking for? E.g. parks in Lisbon" };
+
+export function initAssistant({ context, applyView, reviewProposal, reviewMapping, reviewRepair, onLayout = () => {} }) {
+  if (!import.meta.env.DEV) return;
+  const panel = el("assistant"), opener = el("assistant-open"), log = el("assistant-log");
+  const form = el("assistant-form"), input = el("assistant-input"), sendButton = el("assistant-send");
+  const status = el("assistant-status"), starters = el("assistant-starters"), restart = el("assistant-new");
+  const modelSelect = el("assistant-model"), history = el("assistant-history"), historyList = el("assistant-history-list");
+  const historyButton = el("assistant-history-open");
+  let session = null, briefKey = null, snapshotKey = null, available = null, pending = null;
+  // AS-10: web search runs as its own Claude session that never sees the workspace.
+  const webButton = el("assistant-web");
+  let webMode = false, webSession = null;
+  function setWebMode(on) {
+    webMode = on;
+    webButton.setAttribute("aria-pressed", String(on));
+    panel.classList.toggle("web-mode", on);
+    input.placeholder = on ? PLACEHOLDER.web : PLACEHOLDER.map;
+    renderStarters();
+  }
+  webButton.onclick = () => { setWebMode(!webMode); input.focus(); };
+  // The open conversation; it is saved after every reply. A reload reopens it from History.
+  let conversation = null, restoring = null;
+  const savedModel = localStorage.getItem(MODEL_KEY) ?? "";
+  modelSelect.value = savedModel in MODEL_LABELS ? savedModel : "";
+  modelSelect.onchange = () => localStorage.setItem(MODEL_KEY, modelSelect.value);
+  // A file handed to the assistant before it is in the workspace: Claude reads and repairs it, the owner applies it.
+  let attachment = null;
+  opener.hidden = false;
+
+  const setStatus = text => { status.textContent = text; };
+  function setBusy(busy) {
+    sendButton.disabled = busy || available === false;
+    panel.setAttribute("aria-busy", String(busy));
+    setStatus(busy ? "Claude is replying…" : "");
+  }
+
+  async function checkStatus() {
+    if (available) return;
+    try {
+      const response = await fetch(ROUTE + "/status", { headers: HEADERS });
+      const data = await response.json();
+      available = data.ok === true;
+      if (!available) setStatus(data.error || "Claude Code was not found.");
+    } catch {
+      available = false;
+      setStatus("The assistant only works on the local maptory development server.");
+    }
+    sendButton.disabled = available === false;
+  }
+
+  function bubble(role, text, record = true) {
+    if (record) {
+      conversation ??= newConversation(modelSelect.value);
+      conversation.messages.push({ role, text, actions: [] });
+    }
+    const item = document.createElement("div");
+    item.className = "assistant-msg " + role;
+    const body = document.createElement("p");
+    body.textContent = text;
+    item.append(body);
+    log.append(item);
+    log.scrollTop = log.scrollHeight;
+    restart.hidden = false;
+    return item;
+  }
+
+  // A proposal waits in the conversation until the owner opens it; Studio shows the diff and Apply commits it.
+  function proposalAction(action, row, label, revision) {
+    const { packet, layers } = checkProposal(action, context().project, revision);
+    label.textContent = `Proposal: ${packet.summary} · ${layers} ${noun(layers, "layer")} will change`;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "link-button";
+    open.textContent = "Review in Studio";
+    open.onclick = () => {
+      try {
+        checkProposal(action, context().project, revision);
+        reviewProposal(packet);
+      } catch (error) {
+        row.classList.add("rejected");
+        label.textContent = "The proposal could not be opened: " + error.message;
+        open.remove();
+      }
+    };
+    row.append(open);
+  }
+
+  function mappingAction(action, row, label, revision) {
+    const { mapping, source, before, after, total } = checkMapping(action, context().project, revision);
+    label.textContent = `Mapping proposal (${source}): title ${mapping.title}, latitude ${mapping.lat || "—"}, longitude ${mapping.lon || "—"} · on the map ${before} → ${after} / ${total}`;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "link-button";
+    open.textContent = "Review in Studio";
+    open.onclick = () => {
+      try {
+        checkMapping(action, context().project, revision);
+        reviewMapping(mapping);
+      } catch (error) {
+        row.classList.add("rejected");
+        label.textContent = "The mapping could not be opened: " + error.message;
+        open.remove();
+      }
+    };
+    row.append(open);
+  }
+
+  function download(name, text) {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob(["\uFEFF" + text], { type: "text/csv;charset=utf-8" }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  function repairAction(action, row, label, revision, attached, candidates) {
+    const result = checkRepair(action, context().project, revision, attached, candidates);
+    const parts = [result.rules.length ? `${result.rules.length} column ${noun(result.rules.length, "rule")} (${result.ruleCells.toLocaleString("en")} ${noun(result.ruleCells, "cell")})` : "",
+      result.edits ? `${result.edits} cell ${noun(result.edits, "fix", "fixes")}` : "", result.changedMapping ? "new column mapping" : ""].filter(Boolean);
+    const estimates = result.estimates > 0 ? ` · ${result.estimates} estimated ${noun(result.estimates, "location")} (OpenStreetMap)` : "";
+    label.textContent = `Fix proposal (${result.title}): ${[...parts, ""].join(" · ")}on the map ${result.before} → ${result.after} / ${result.total}${estimates}`;
+    const open = document.createElement("button"), save = document.createElement("button");
+    open.type = save.type = "button";
+    open.className = save.className = "link-button";
+    open.textContent = "Review in Studio";
+    save.textContent = "Download the fixed CSV";
+    open.onclick = () => {
+      try {
+        const { project } = context();
+        if (result.attached) {
+          if (project?.sources.some(source => source.dataset.id === result.dataset.id)) throw Error("This file is already in the workspace.");
+        } else checkRepair(action, project, revision, attached, candidates);
+        reviewRepair({ sourceId: result.attached ? null : result.sourceId, dataset: result.dataset });
+      } catch (error) {
+        row.classList.add("rejected");
+        label.textContent = "The fix could not be opened: " + error.message;
+        open.remove();
+      }
+    };
+    save.onclick = () => download(`${result.title}-fixed.csv`, repairedCsv(result.dataset));
+    row.append(open, save);
+    // Each rule's reach and examples, so a rule that would touch the wrong cells is seen before opening Studio.
+    if (result.rules.length) {
+      const list = document.createElement("ul");
+      list.className = "assistant-rules";
+      for (const rule of result.rules) {
+        const item = document.createElement("li");
+        const examples = rule.examples.map(example => `${example.before || "(empty)"} → ${example.after}`).join(" · ");
+        item.textContent = `${rule.label}: ${rule.rows.toLocaleString("en")} ${noun(rule.rows, "row")}${examples ? " · e.g. " + examples : ""}`;
+        list.append(item);
+      }
+      row.append(list);
+    }
+  }
+
+  function runAction(action, reply, revision, attached, candidates) {
+    const row = document.createElement("div");
+    row.className = "assistant-action";
+    const label = document.createElement("span");
+    row.append(label);
+    try {
+      if (action?.type === "repair") {
+        repairAction(action, row, label, revision, attached, candidates);
+        reply.append(row);
+        return;
+      }
+      if (action?.type === "proposal" || action?.type === "mapping") {
+        (action.type === "proposal" ? proposalAction : mappingAction)(action, row, label, revision);
+        reply.append(row);
+        return;
+      }
+      const { project, active } = context();
+      const view = checkView(action, project, active?.id);
+      const summary = describeView(view, project);
+      const undo = applyView(view);
+      label.textContent = "View: " + summary;
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "link-button";
+      back.textContent = "Undo";
+      back.onclick = () => {
+        label.textContent = undo() ? "Undone: " + summary : "This view can no longer be undone.";
+        row.classList.add("undone");
+        back.remove();
+      };
+      row.append(back);
+    } catch (error) {
+      row.classList.add("rejected");
+      label.textContent = "Not applied: " + error.message;
+    }
+    reply.append(row);
+  }
+
+  function renderStarters() {
+    starters.replaceChildren();
+    if (log.childElementCount) return;
+    if (webMode) {
+      for (const text of ["Locations of parks in Lisbon", "Earthquakes in Japan in the last year"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.onclick = () => ask(text);
+        starters.append(button);
+      }
+      return;
+    }
+    const { active, state } = context();
+    if (attachment) {
+      for (const text of ["Check this file, fix the broken cells and get it ready for the map.", "Which rows don't reach the map, and why?"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.onclick = () => ask(text);
+        starters.append(button);
+      }
+      return;
+    }
+    const prompts = ["What's on this map?"];
+    const rows = Object.keys(active?.dataset.records?.rows ?? {}).length;
+    if (active?.dataset.metadata?.tableMapping && rows > active.dataset.data.features.length)
+      prompts.push("Why are some rows missing from the map? Can you fix the mapping?");
+    const filter = active?.dataset.filters[0];
+    if (filter) prompts.push(`How are the records spread across ${filter.label} values?`);
+    if (state && (state.search.trim() || state.facets.size)) prompts.push("Clear the search and filters.");
+    else if (filter) prompts.push(`Show only one ${filter.label.toLowerCase()} value and zoom to it on the map.`);
+    for (const text of prompts) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.onclick = () => ask(text);
+      starters.append(button);
+    }
+  }
+
+  // Claude's data tools read a snapshot of the workspace on the dev server; it is replaced whenever the workspace
+  // changes and removed with New conversation, closing the panel or stopping the server.
+  async function uploadSnapshot(project, key, signal) {
+    if (key === snapshotKey) return;
+    setStatus("Preparing the workspace for Claude's data tools…");
+    const response = await fetch(ROUTE + "/snapshot", {
+      method: "PUT", headers: { ...HEADERS, "Content-Type": "application/json" }, body: JSON.stringify(project), signal,
+    });
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "The workspace could not be prepared for Claude.");
+    snapshotKey = key;
+  }
+  function dropSnapshot() {
+    snapshotKey = null;
+    // keepalive lets the request finish when the tab is closing.
+    fetch(ROUTE + "/snapshot", { method: "DELETE", headers: HEADERS, keepalive: true }).catch(() => {});
+  }
+  addEventListener("pagehide", () => {
+    if (snapshotKey) dropSnapshot();
+  });
+
+  function showAttachment() {
+    const box = el("assistant-attachment");
+    box.hidden = !attachment;
+    if (attachment) {
+      const { counts } = reviewTable(attachment.dataset);
+      const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+      el("assistant-attachment-label").textContent =
+        `Attached file: ${attachment.name} · ${total} ${noun(total, "row")} · ${counts.mapped} on the map (not in the workspace yet)`;
+    }
+    renderStarters();
+    onLayout();
+  }
+  async function attach(file) {
+    if (!file || pending) return;
+    try {
+      if (file.size > MAX_ATTACHMENT) throw Error("Files attached to the assistant can be at most 20 MB.");
+      const dataset = readSource(file.name, await file.text());
+      if (!dataset.metadata?.tableMapping)
+        throw Error("This file is already located map data. Add it from Studio; the assistant fixes tables.");
+      attachment = { id: "att-" + dataset.id.slice(0, 8), name: file.name, pending: true, dataset };
+      showAttachment();
+      input.focus();
+    } catch (error) {
+      bubble("error", file.name + " · " + error.message);
+    }
+  }
+  function detach() {
+    attachment = null;
+    showAttachment();
+  }
+
+  // The bridge answers with Server-Sent Events: "status" lines, then one "reply" or "error".
+  async function readReply(response) {
+    if (!response.headers.get("content-type")?.includes("text/event-stream")) {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw Error(data.error || "The assistant could not reply.");
+      return data;
+    }
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+      let index;
+      while ((index = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        const event = /^event: (.+)$/m.exec(block)?.[1];
+        const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? "{}");
+        if (event === "status") setStatus(data.text);
+        else if (event === "reply") return data;
+        else if (event === "error") throw Error(data.error || "The assistant could not reply.");
+      }
+      if (done) throw Error("Claude's reply was cut off.");
+    }
+  }
+
+  async function ask(text) {
+    text = text.trim();
+    if (!text || pending || available === false) return;
+    if (webMode) return askWeb(text);
+    const { project, active, state, shown } = context();
+    const revision = project?.revision;
+    // Once a repaired attachment has been applied it is a workspace source; stop sending it separately.
+    if (attachment && project?.sources.some(source => source.dataset.id === attachment.dataset.id)) detach();
+    const attached = attachment;
+    const key = JSON.stringify([project?.revision, project?.sources.map(source => source.id), attached?.id]);
+    const base = project ?? { revision: 0, sources: [] };
+    const snapshot = attached ? { ...base, sources: [...base.sources, attached] } : project;
+    const parts = [];
+    if (!session || key !== briefKey) parts.push(workspaceBrief(base, attached));
+    parts.push(viewSummary(active, state, shown));
+    if (!history.hidden) toggleHistory(false);
+    bubble("user", text);
+    starters.replaceChildren();
+    input.value = "";
+    pending = new AbortController();
+    setBusy(true);
+    try {
+      if (snapshot) await uploadSnapshot(snapshot, key, pending.signal);
+      setStatus("Claude is replying…");
+      const response = await fetch(ROUTE + "/chat", {
+        method: "POST",
+        headers: { ...HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, session, context: parts.join("\n\n"), ...(modelSelect.value && { model: modelSelect.value }) }),
+        signal: pending.signal,
+      });
+      const data = await readReply(response);
+      if (data.session) session = data.session;
+      briefKey = key;
+      const reply = bubble("claude", data.message || "Claude gave an empty reply.");
+      for (const action of data.actions ?? []) runAction(action, reply, revision, attached, data.geocoded ?? []);
+      conversation.messages.at(-1).actions = [...reply.querySelectorAll(".assistant-action > span")].map(span => span.textContent);
+      log.scrollTop = log.scrollHeight;
+    } catch (error) {
+      if (error.name !== "AbortError") bubble("error", error.message);
+    } finally {
+      pending = null;
+      setBusy(false);
+      remember(project);
+    }
+  }
+
+  // Web search: only the message goes out; the reply lists datasets the owner may add.
+  async function askWeb(text) {
+    if (!history.hidden) toggleHistory(false);
+    bubble("user", text);
+    starters.replaceChildren();
+    input.value = "";
+    pending = new AbortController();
+    setBusy(true);
+    try {
+      setStatus("Searching the web…");
+      const response = await fetch(ROUTE + "/chat", {
+        method: "POST",
+        headers: { ...HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, mode: "web", session: webSession, ...(modelSelect.value && { model: modelSelect.value }) }),
+        signal: pending.signal,
+      });
+      const data = await readReply(response);
+      if (data.session) webSession = data.session;
+      const reply = bubble("claude", data.message || "Claude gave an empty reply.");
+      const labels = [];
+      for (const item of (data.datasets ?? []).slice(0, 5)) {
+        const card = datasetCard(item);
+        if (card) { reply.append(card); labels.push(card.dataset.label); }
+      }
+      conversation.messages.at(-1).actions = labels;
+      log.scrollTop = log.scrollHeight;
+    } catch (error) {
+      if (error.name !== "AbortError") bubble("error", error.message);
+    } finally {
+      pending = null;
+      setBusy(false);
+      remember(context().project);
+    }
+  }
+
+  const webUrl = value => {
+    try {
+      const url = new URL(String(value));
+      return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+    } catch { return null; }
+  };
+  // One dataset from web search. Text from the web is shown as text; links must be http(s). Nothing is downloaded
+  // until Add, and the file reaches the workspace only through Studio.
+  function datasetCard(item) {
+    const url = webUrl(item?.url), page = webUrl(item?.page);
+    if (!url || !["csv", "json", "geojson"].includes(item.format)) return null;
+    const clip = (value, max) => String(value ?? "").slice(0, max);
+    const title = clip(item.title, 160) || "Dataset", publisher = clip(item.publisher, 120) || "Unknown publisher";
+    const license = clip(item.license, 80) || "not stated";
+    const card = document.createElement("div");
+    card.className = "assistant-dataset";
+    card.dataset.label = `Dataset: ${title} · ${publisher} · ${license} · ${url}`;
+    const heading = document.createElement("strong"), meta = document.createElement("span"), about = document.createElement("p");
+    heading.textContent = title;
+    meta.className = "meta";
+    meta.textContent = `${publisher} · License: ${license} · ${item.format.toUpperCase()}`;
+    about.textContent = clip(item.description, 400);
+    const row = document.createElement("div"), add = document.createElement("button"), state = document.createElement("span");
+    row.className = "row";
+    add.type = "button";
+    add.className = "link-button";
+    add.textContent = "Add";
+    add.title = url;
+    state.className = "state";
+    row.append(add);
+    if (page) {
+      const link = document.createElement("a");
+      link.href = page;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Source page";
+      row.append(link);
+    }
+    row.append(state);
+    add.onclick = async () => {
+      add.disabled = true;
+      card.classList.remove("failed");
+      state.textContent = "Downloading…";
+      try {
+        const response = await fetch(ROUTE + "/download", { method: "POST", headers: { ...HEADERS, "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+        const file = await response.json().catch(() => ({}));
+        if (!response.ok) throw Error(file.error || "The file could not be downloaded.");
+        if (file.size > MAX_DOWNLOAD) throw Error("The file is over the 50 MB limit.");
+        const dataset = readSource(file.name, file.text);
+        dataset.title = title;
+        if (page) dataset.source = { title: `${publisher} · ${license}`, url: page };
+        dataset.metadata = { ...dataset.metadata, origin: { publisher, license, page, url: file.url, downloaded: new Date().toISOString().slice(0, 10) } };
+        add.remove();
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "link-button";
+        review.textContent = "Review in Studio";
+        review.onclick = () => reviewRepair({ sourceId: null, dataset: attachment?.dataset.id === dataset.id ? attachment.dataset : dataset });
+        row.prepend(review);
+        if (dataset.metadata.tableMapping) {
+          // A table becomes the attached file, so the assistant can check and repair it before it is added.
+          attachment = { id: "att-" + dataset.id.slice(0, 8), name: file.name, pending: true, dataset };
+          showAttachment();
+          const { counts } = reviewTable(dataset);
+          state.textContent = `Downloaded · ${counts.mapped} / ${Object.values(counts).reduce((a, b) => a + b, 0)} rows on the map · attached to the assistant`;
+        } else state.textContent = `Downloaded · ${dataset.data.features.length} ${noun(dataset.data.features.length, "record")}`;
+      } catch (error) {
+        add.disabled = false;
+        card.classList.add("failed");
+        state.textContent = error.message;
+      }
+    };
+    card.append(heading, meta, about, row);
+    return card;
+  }
+
+  // Saved after each message; history problems never stop the chat.
+  function remember(project) {
+    if (!conversation?.messages.length) return;
+    conversation.session = session;
+    conversation.webSession = webSession;
+    conversation.updated = Date.now();
+    conversation.title ||= conversation.messages.find(message => message.role === "user")?.text.slice(0, 80) ?? "Conversation";
+    conversation.model = modelSelect.value;
+    conversation.sources = [...new Set([...conversation.sources, ...(project?.sources ?? []).map(source => source.dataset.title)])].slice(0, 8);
+    sessionStorage.setItem(CONVERSATION_KEY, conversation.id);
+    saveConversation(conversation).catch(() => {});
+  }
+
+  // A past conversation is shown as text; its actions are labels only. New messages continue its Claude session.
+  function show(past) {
+    pending?.abort();
+    conversation = past;
+    session = past.session;
+    webSession = past.webSession ?? null;
+    briefKey = null;
+    sessionStorage.setItem(CONVERSATION_KEY, past.id);
+    if (past.model in MODEL_LABELS) modelSelect.value = past.model;
+    log.replaceChildren();
+    for (const message of past.messages) {
+      const item = bubble(message.role, message.text, false);
+      for (const text of message.actions ?? []) {
+        const row = document.createElement("div");
+        row.className = "assistant-action past";
+        const label = document.createElement("span");
+        label.textContent = text;
+        row.append(label);
+        item.append(row);
+      }
+    }
+    restart.hidden = !past.messages.length;
+    setStatus(past.messages.length ? "Past conversation · old proposals are not applied again; new messages continue this conversation." : "");
+    renderStarters();
+  }
+
+  const dateText = time => new Date(time).toLocaleString("en", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  async function renderHistory() {
+    historyList.replaceChildren();
+    let all = [];
+    try { all = await listConversations(); } catch (error) { setStatus(error.message); }
+    el("assistant-history-clear").hidden = !all.length;
+    if (!all.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = "No saved conversations yet.";
+      historyList.append(empty);
+      return;
+    }
+    for (const past of all) {
+      const item = document.createElement("li"), openPast = document.createElement("button"), remove = document.createElement("button");
+      const title = document.createElement("span"), meta = document.createElement("small");
+      openPast.type = remove.type = "button";
+      openPast.className = "assistant-history-item";
+      if (past.id === conversation?.id) openPast.setAttribute("aria-current", "true");
+      title.textContent = past.title || "Conversation";
+      const count = past.messages.filter(message => message.role === "user").length;
+      meta.textContent = [dateText(past.updated), `${count} ${noun(count, "message")}`, MODEL_LABELS[past.model] ?? "", past.sources.join(", ")].filter(Boolean).join(" · ");
+      openPast.append(title, meta);
+      openPast.onclick = () => { toggleHistory(false); show(past); input.focus(); };
+      remove.className = "shell-icon-button";
+      remove.textContent = "×";
+      remove.ariaLabel = `${past.title || "Conversation"}: delete the conversation`;
+      remove.onclick = async () => {
+        await deleteConversation(past.id).catch(() => {});
+        if (past.id === conversation?.id) startNew();
+        renderHistory();
+      };
+      item.append(openPast, remove);
+      historyList.append(item);
+    }
+  }
+  function toggleHistory(visible = history.hidden) {
+    history.hidden = !visible;
+    log.hidden = visible;
+    historyButton.setAttribute("aria-expanded", String(visible));
+    historyButton.title = visible ? "Back to the conversation" : "Past conversations";
+    if (visible) { starters.replaceChildren(); renderHistory(); } else renderStarters();
+  }
+  historyButton.onclick = () => toggleHistory();
+  el("assistant-history-clear").onclick = async () => {
+    if (!confirm("Delete all assistant conversations in this browser?")) return;
+    await clearConversations().catch(() => {});
+    startNew();
+    renderHistory();
+  };
+
+  // Reopen the tab's conversation after a reload.
+  const openId = sessionStorage.getItem(CONVERSATION_KEY);
+  if (openId) restoring = getConversation(openId).then(past => { if (past && !conversation) show(past); }).catch(() => {});
+
+  function open() {
+    restoring?.then(() => renderStarters());
+    panel.hidden = false;
+    opener.setAttribute("aria-expanded", "true");
+    document.body.classList.add("assisting");
+    renderStarters();
+    checkStatus();
+    input.focus();
+    onLayout();
+  }
+  function close() {
+    panel.hidden = true;
+    opener.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("assisting");
+    pending?.abort();
+    dropSnapshot();
+    opener.focus();
+    onLayout();
+  }
+
+  opener.onclick = () => (panel.hidden ? open() : close());
+  const picker = el("assistant-file");
+  el("assistant-attach").onclick = () => picker.click();
+  picker.onchange = () => {
+    const [file] = picker.files;
+    picker.value = "";
+    attach(file);
+  };
+  el("assistant-detach").onclick = () => {
+    detach();
+    input.focus();
+  };
+  // Files dropped on the panel go to the assistant; anywhere else they still open Studio.
+  panel.addEventListener("dragover", event => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    panel.classList.add("dropping");
+  });
+  panel.addEventListener("dragleave", event => {
+    if (!panel.contains(event.relatedTarget)) panel.classList.remove("dropping");
+  });
+  panel.addEventListener("drop", event => {
+    panel.classList.remove("dropping");
+    if (!event.dataTransfer.files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    attach(event.dataTransfer.files[0]);
+  });
+  el("assistant-close").onclick = close;
+  function startNew() {
+    pending?.abort();
+    session = null;
+    webSession = null;
+    briefKey = null;
+    conversation = null;
+    sessionStorage.removeItem(CONVERSATION_KEY);
+    dropSnapshot();
+    attachment = null;
+    el("assistant-attachment").hidden = true;
+    log.replaceChildren();
+    restart.hidden = true;
+    setStatus("");
+    renderStarters();
+  }
+  restart.onclick = () => {
+    if (!history.hidden) toggleHistory(false);
+    startNew();
+    input.focus();
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    ask(input.value);
+  };
+  input.onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      ask(input.value);
+    }
+  };
+  panel.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+    }
+  });
+}

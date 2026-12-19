@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-showcase/
+test-results/
+.DS_Store
+
+# Local-only personal data, exports and credentials
+private-data/
+local-exports/
+.env
+.env.*
+!.env.example
+playwright-report/
