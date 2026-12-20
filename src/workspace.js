@@ -49,6 +49,20 @@ export function checkWorkspace(project) {
     for (const layer of source.dataset.layers)
       if (layer.group && !ids.has(layer.group)) throw Error("Unknown group.");
   }
+  // Folders are optional too: a folder holds whole sources ({ id, title, collapsed? }), named on each source.
+  if (project.folders !== undefined) {
+    if (!Array.isArray(project.folders)) throw Error("Invalid folders.");
+    const folders = new Set();
+    for (const folder of project.folders) {
+      if (typeof folder?.id !== "string" || !folder.id || folders.has(folder.id) ||
+          typeof folder.title !== "string" || !folder.title.trim() || folder.title.length > TITLE_LIMIT ||
+          (folder.collapsed !== undefined && typeof folder.collapsed !== "boolean"))
+        throw Error("Invalid folder.");
+      folders.add(folder.id);
+    }
+    for (const source of project.sources)
+      if (source.folder !== undefined && !folders.has(source.folder)) throw Error("Unknown folder.");
+  } else if (project.sources.some(source => source.folder !== undefined)) throw Error("Unknown folder.");
   if (project.layerOrder !== undefined) {
     const keys = new Set(layerEntries(project).map(entry => entry.key));
     if (!Array.isArray(project.layerOrder) || !project.layerOrder.every(key => keys.delete(key)))
@@ -100,18 +114,126 @@ export function sourceOrder(project) {
   return [...project.sources].sort((a, b) => (top.get(b.id) ?? -1) - (top.get(a.id) ?? -1));
 }
 
-// Moves a source to a place in that list. A source higher in the list is then drawn above every source below
-// it, and its layers keep their order among themselves.
-export function moveSource(project, sourceId, index) {
-  const list = sourceOrder(project);
-  const from = list.findIndex(source => source.id === sourceId);
-  const to = Math.max(0, Math.min(index, list.length - 1));
-  if (from < 0 || from === to) return project;
-  list.splice(to, 0, ...list.splice(from, 1));
+// The Layers list as entries, the one drawn on top first: a source on its own, or a folder with its sources. A
+// folder sits where its top source is drawn; its sources are kept next to each other in the drawing order.
+export function listEntries(project) {
+  const folders = new Map((project.folders ?? []).map(folder => [folder.id, folder]));
+  const entries = [], byFolder = new Map();
+  for (const source of sourceOrder(project)) {
+    const folder = folders.get(source.folder);
+    if (!folder) { entries.push({ id: source.id, source }); continue; }
+    let entry = byFolder.get(folder.id);
+    if (!entry) byFolder.set(folder.id, entry = { id: folder.id, folder, sources: [] }), entries.push(entry);
+    entry.sources.push(source);
+  }
+  return entries;
+}
+const flatten = entries => entries.flatMap(entry => entry.source ? [entry.source] : entry.sources);
+
+// Draws the sources in this order, top first. Each source's layers keep their order among themselves.
+function drawInOrder(project, list) {
   const stack = stackedLayers(project);
   const sources = [...list].reverse();
   const layerOrder = sources.flatMap(source => stack.filter(entry => entry.source.id === source.id).map(entry => entry.key));
   return { ...project, sources, layerOrder, revision: project.revision + 1 };
+}
+// Folders without sources go away, and a folder's sources are drawn next to each other.
+function tidyFolders(project) {
+  if (!project.folders) return project;
+  const used = new Set(project.sources.map(source => source.folder).filter(Boolean));
+  const folders = project.folders.filter(folder => used.has(folder.id));
+  const next = { ...project, folders };
+  if (!folders.length) delete next.folders;
+  return next;
+}
+function regroup(project) {
+  const next = tidyFolders(project);
+  return next.folders ? drawInOrder(next, flatten(listEntries(next))) : next;
+}
+
+// Moves a source to a place in its part of the list: among its folder's sources when it is in a folder, else
+// among the list's entries (sources and folders). A source higher in the list is drawn above those below it.
+export function moveSource(project, sourceId, index) {
+  const entries = listEntries(project);
+  const folder = entries.find(entry => entry.sources?.some(source => source.id === sourceId));
+  const list = folder ? folder.sources : entries;
+  const from = list.findIndex(item => item.id === sourceId);
+  const to = Math.max(0, Math.min(index, list.length - 1));
+  if (from < 0 || from === to) return project;
+  list.splice(to, 0, ...list.splice(from, 1));
+  return drawInOrder(project, flatten(entries));
+}
+// Moves a whole folder to a place among the list's entries.
+export function moveFolder(project, folderId, index) {
+  const entries = listEntries(project);
+  const from = entries.findIndex(entry => entry.folder?.id === folderId);
+  const to = Math.max(0, Math.min(index, entries.length - 1));
+  if (from < 0 || from === to) return project;
+  entries.splice(to, 0, ...entries.splice(from, 1));
+  return drawInOrder(project, flatten(entries));
+}
+
+const cleanTitle = title => String(title ?? "").replace(/\s+/g, " ").trim().slice(0, TITLE_LIMIT);
+// A new folder holding these sources. It takes the place of the highest of them.
+export function addFolder(project, title, sourceIds) {
+  const clean = cleanTitle(title);
+  const members = new Set(sourceIds);
+  if (!clean || !members.size || ![...members].every(id => project.sources.some(source => source.id === id)))
+    throw Error("Invalid folder.");
+  const folder = { id: newId(), title: clean };
+  const next = {
+    ...project,
+    folders: [...(project.folders ?? []), folder],
+    sources: project.sources.map(source => members.has(source.id) ? { ...source, folder: folder.id } : source),
+  };
+  return { project: regroup(next), folder };
+}
+// Puts a source into a folder (at the folder's bottom), or takes it out (null): it then sits just below the folder.
+export function moveToFolder(project, sourceId, folderId) {
+  const source = project.sources.find(item => item.id === sourceId);
+  if (!source || (folderId && !project.folders?.some(folder => folder.id === folderId))) throw Error("Invalid folder.");
+  if ((source.folder ?? null) === (folderId ?? null)) return project;
+  const order = flatten(listEntries(project));
+  const was = order.indexOf(source);
+  const list = order.filter(item => item !== source);
+  const moved = { ...source };
+  if (folderId) moved.folder = folderId;
+  else delete moved.folder;
+  const anchor = folderId ?? source.folder;
+  const members = list.filter(item => item.folder === anchor);
+  // The last source leaving its folder stays where it was.
+  const at = members.length ? list.indexOf(members.at(-1)) + 1 : was;
+  list.splice(at, 0, moved);
+  const next = { ...project, sources: project.sources.map(item => item === source ? moved : item) };
+  return regroup(drawInOrder(next, list));
+}
+export function renameFolder(project, folderId, title) {
+  const clean = cleanTitle(title);
+  const folder = project.folders?.find(item => item.id === folderId);
+  if (!folder || !clean || clean === folder.title) return project;
+  return { ...project, folders: project.folders.map(item => item === folder ? { ...item, title: clean } : item), revision: project.revision + 1 };
+}
+export function setFolderCollapsed(project, folderId, collapsed) {
+  const folder = project.folders?.find(item => item.id === folderId);
+  if (!folder || Boolean(folder.collapsed) === collapsed) return project;
+  const changed = { ...folder };
+  if (collapsed) changed.collapsed = true;
+  else delete changed.collapsed;
+  return { ...project, folders: project.folders.map(item => item === folder ? changed : item), revision: project.revision + 1 };
+}
+// The folder goes; its sources stay where they are, outside any folder.
+export function removeFolder(project, folderId) {
+  if (!project.folders?.some(folder => folder.id === folderId)) return project;
+  const next = {
+    ...project,
+    sources: project.sources.map(source => {
+      if (source.folder !== folderId) return source;
+      const { folder, ...rest } = source;
+      return rest;
+    }),
+    revision: project.revision + 1,
+  };
+  return tidyFolders(next);
 }
 
 // Renames one source (its data set); the name is shown in the list and in exports.
@@ -266,7 +388,7 @@ export function removeSource(project, sourceId) {
   next.sources = next.sources.filter(s => s.id !== sourceId);
   const used = new Set(next.sources.flatMap(s => s.dataset.layers.map(l => l.group)));
   next.groups = next.groups.filter(g => used.has(g));
-  return pruneLayerOrder(next);
+  return pruneLayerOrder(tidyFolders(next));
 }
 
 // The datasets of the examples marked as starters, which a fresh install opens ("World countries" is not one:

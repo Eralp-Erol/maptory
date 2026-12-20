@@ -16,7 +16,8 @@
     "test:e2e": "playwright test",
     "agent:context": "node tools/agent.mjs context",
     "agent:check": "node tools/agent.mjs check",
-    "agent:verify": "node tools/agent.mjs verify"
+    "agent:verify": "node tools/agent.mjs verify",
+    "serve:tailnet": "MAPTORY_TAILNET=1 vite --host 127.0.0.1 --port 5180 --strictPort"
   },
   "dependencies": {
     "maplibre-gl": "5.24.2"

@@ -1,6 +1,7 @@
 // The Layers panel: one list of sources (a source is one data set) with their layers. Sources come as collapsed
 // rows, so thirty of them still fit; one source and one of its layers are open at a time, and the open layer shows
-// its legend and filters. A search finds layers by name and records across every layer, grouped by layer.
+// its legend and filters. Sources can be gathered in folders, which collapse, hide and move as one. A search finds
+// layers by name and records across every layer, grouped by layer.
 import { belongs, fold, symbolColor } from "./query.js";
 import { prop } from "./dataset.js";
 import {
@@ -24,6 +25,9 @@ export const ICONS = {
   pen: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/>',
   rows: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z"/>',
+  folderAdd: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  folderOut: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z"/><path d="M9.5 13.5h5"/>',
 };
 // A line icon in the interface's stroke.
 export function svg(paths) {
@@ -236,7 +240,7 @@ function sourceBody(model, source, actions, order, id) {
 }
 
 // The ⋯ menu of a source. One menu element serves every row, so a re-render of the list never loses it.
-function sourceMenu(model, source, actions, opener) {
+function sourceMenuElement() {
   let menu = $("source-menu");
   if (!menu) {
     menu = el("div", undefined, "map-menu source-menu");
@@ -245,28 +249,60 @@ function sourceMenu(model, source, actions, opener) {
     menu.setAttribute("role", "menu");
     document.body.append(menu);
   }
+  return menu;
+}
+function sourceMenu(model, source, actions, opener) {
+  const menu = sourceMenuElement();
   menu.ariaLabel = source.dataset.title;
-  const sources = model.order;
-  const index = sources.indexOf(source);
+  // Move up and down stay inside the source's folder, or among the list's entries outside folders.
+  const { siblings, folders } = model;
+  const index = siblings.indexOf(source.id);
   const open = model.ui.openSource === source.id;
+  const here = folders.find(folder => folder.id === source.folder);
   fillMenu(menu, [
-    ["Show only this", () => actions.solo(source.id), { icon: ICONS.solo, disabled: sources.length < 2 }],
+    ["Show only this", () => actions.solo(source.id), { icon: ICONS.solo, disabled: model.project.sources.length < 2 }],
     ["Zoom to", () => actions.zoomTo(source.id), { icon: ICONS.zoom }],
     [open ? "Collapse layers" : "Expand layers", () => actions.openSource(open ? null : source.id), { icon: open ? ICONS.collapse : ICONS.expand }],
     "-",
     ["Move up", () => actions.moveSource(source.id, -1), { icon: ICONS.up, disabled: index <= 0 }],
-    ["Move down", () => actions.moveSource(source.id, 1), { icon: ICONS.down, disabled: index >= sources.length - 1 }],
+    ["Move down", () => actions.moveSource(source.id, 1), { icon: ICONS.down, disabled: index >= siblings.length - 1 }],
     ["Rename", () => actions.renameSource(source.id), { icon: ICONS.pen }],
     ["Records and details", () => actions.reviewSource(source.id), { icon: ICONS.rows }],
+    "-",
+    ...folders.filter(folder => folder !== here)
+      .map(folder => [`Move to ${folder.title}`, () => actions.moveToFolder(source.id, folder.id), { icon: ICONS.folder }]),
+    ["New folder…", () => actions.newFolder(source.id), { icon: ICONS.folderAdd }],
+    ...(here ? [[`Take out of ${here.title}`, () => actions.moveToFolder(source.id, null), { icon: ICONS.folderOut }]] : []),
     "-",
     ["Remove", () => actions.removeSource(source.id), { icon: ICONS.trash, danger: true }],
   ], svg);
   showMenu(menu, opener, { beside: opener.closest("#explorer") });
 }
 
-// Drag a source by its grip to a new place in the list. A grip that is pressed and let go without moving opens
-// the source instead; the arrow keys move it one place.
-function dragSource(event, item, source, actions, expand) {
+// The ⋯ menu of a folder, in the same menu element.
+function folderMenu(model, entry, actions, opener) {
+  sourceMenuElement();
+  const menu = $("source-menu");
+  const { folder } = entry;
+  menu.ariaLabel = folder.title;
+  const index = model.entries.indexOf(entry);
+  fillMenu(menu, [
+    ["Zoom to", () => actions.zoomToFolder(folder.id), { icon: ICONS.zoom }],
+    [folder.collapsed ? "Expand folder" : "Collapse folder", () => actions.collapseFolder(folder.id, !folder.collapsed),
+      { icon: folder.collapsed ? ICONS.expand : ICONS.collapse }],
+    "-",
+    ["Move up", () => actions.moveFolder(folder.id, -1), { icon: ICONS.up, disabled: index <= 0 }],
+    ["Move down", () => actions.moveFolder(folder.id, 1), { icon: ICONS.down, disabled: index >= model.entries.length - 1 }],
+    ["Rename", () => actions.renameFolder(folder.id), { icon: ICONS.pen }],
+    "-",
+    ["Ungroup", () => actions.removeFolder(folder.id), { icon: ICONS.folderOut }],
+  ], svg);
+  showMenu(menu, opener, { beside: opener.closest("#explorer") });
+}
+
+// Drag a source or folder by its grip to a new place in its list. A grip that is pressed and let go without moving
+// opens it instead; the arrow keys move it one place.
+function dragItem(event, item, moveTo, expand) {
   if (event.button !== 0) return;
   const grip = event.currentTarget, start = event.clientY;
   const rows = [...item.parentElement.children];
@@ -295,7 +331,7 @@ function dragSource(event, item, source, actions, expand) {
     }
     const from = rows.indexOf(item);
     const to = target > from ? target - 1 : target;
-    if (up.type === "pointerup" && to !== from) actions.moveSourceTo(source.id, to);
+    if (up.type === "pointerup" && to !== from) moveTo(to);
   };
 }
 
@@ -371,7 +407,7 @@ function sourceItem(model, source, actions, order, reorder, n) {
     grip.title = "Drag to reorder, or use the arrow keys";
     grip.dataset.focus = "grip|" + source.id;
     grip.append(svg(ICONS.grip));
-    grip.onpointerdown = event => dragSource(event, item, source, actions, expand);
+    grip.onpointerdown = event => dragItem(event, item, to => actions.moveSourceTo(source.id, to), expand);
     grip.onkeydown = event => {
       const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
       if (!step) return;
@@ -404,16 +440,105 @@ export function renderSources(model, actions) {
     root.append(groups);
   }
   const order = new Map(actions.stack(project).map((entry, index) => [entry.key, index]));
-  const reorder = ui.view === "all" && project.sources.length > 1;
   const list = el("ul", undefined, "source-list");
   list.ariaLabel = "Sources";
   let n = 0;
-  // The list runs in drawing order: the source drawn on top comes first.
-  const sources = actions.sourceOrder(project);
-  for (const source of sources)
-    if (inView(source, ui.view, explorers)) list.append(sourceItem({ ...model, order: sources }, source, actions, order, reorder, ++n));
+  // The list runs in drawing order: the source drawn on top comes first. A folder sits where its top source is.
+  const entries = actions.listEntries(project);
+  const folders = project.folders ?? [];
+  const reorder = ui.view === "all";
+  const ids = items => items.map(item => item.id);
+  for (const entry of entries) {
+    if (entry.source) {
+      if (!inView(entry.source, ui.view, explorers)) continue;
+      const shared = { ...model, entries, folders, siblings: ids(entries) };
+      list.append(sourceItem(shared, entry.source, actions, order, reorder && entries.length > 1, ++n));
+      continue;
+    }
+    const members = entry.sources.filter(source => inView(source, ui.view, explorers));
+    if (!members.length) continue;
+    const shared = { ...model, entries, folders, siblings: ids(entry.sources) };
+    const item = folderItem({ ...model, entries }, entry, actions, reorder && entries.length > 1);
+    if (!entry.folder.collapsed) {
+      const inner = el("ul", undefined, "source-list folder-sources");
+      inner.ariaLabel = entry.folder.title + ": sources";
+      for (const source of members) inner.append(sourceItem(shared, source, actions, order, reorder && entry.sources.length > 1, ++n));
+      item.append(inner);
+    } else n += members.length;
+    list.append(item);
+  }
   if (n) root.append(list);
   return n;
+}
+
+// A folder's row: its name and number of sources, one switch for all of them, and its ⋯ menu.
+function folderItem(model, entry, actions, reorder) {
+  const { folder, sources } = entry;
+  const item = el("li", undefined, "source-item folder-item");
+  item.dataset.folder = folder.id;
+  const row = el("div", undefined, "source-row folder-row");
+  const visible = sources.some(sourceVisible);
+  row.classList.toggle("dim", !visible);
+  const eye = eyeToggle(null, sources.some(source => source.visible !== false),
+    show => actions.setFolderVisibility(folder.id, show), folder.title + ": show the folder");
+  eye.classList.add("source-eye");
+  eye.querySelector("input").dataset.focus = "eye|" + folder.id;
+  let expand;
+  if (model.ui.renamingFolder === folder.id) {
+    expand = el("input", undefined, "source-rename");
+    expand.value = folder.title;
+    expand.maxLength = 120;
+    expand.ariaLabel = "Folder name";
+    expand.dataset.focus = "rename|" + folder.id;
+    let done = false;
+    const finish = save => {
+      if (done) return;
+      done = true;
+      actions.finishFolderRename(folder.id, expand.value, save);
+    };
+    expand.onkeydown = event => {
+      if (event.key === "Enter") { event.preventDefault(); finish(true); }
+      else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(false); }
+    };
+    expand.onblur = () => finish(true);
+  } else {
+    expand = button(undefined, "source-expand folder-expand");
+    expand.setAttribute("aria-expanded", String(!folder.collapsed));
+    expand.dataset.focus = "open|" + folder.id;
+    const chevron = el("span", undefined, "chev");
+    chevron.append(svg(ICONS.chevron));
+    const mark = el("span", undefined, "folder-mark");
+    mark.append(svg(ICONS.folder));
+    const name = el("span", folder.title, "source-name");
+    name.title = folder.title;
+    const count = el("span", String(sources.length), "layer-count");
+    count.setAttribute("aria-hidden", "true");
+    expand.append(chevron, mark, name, count, el("span", `, folder, ${plural(sources.length, "source")}`, "sr"));
+    expand.onclick = () => actions.collapseFolder(folder.id, !folder.collapsed);
+  }
+  const more = button(undefined, "shell-icon-button layer-more source-more", folder.title + ": folder options");
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.dataset.focus = "menu|" + folder.id;
+  more.append(svg(ICONS.more));
+  more.onclick = () => folderMenu(model, entry, actions, more);
+  row.append(expand, eye, more);
+  if (reorder && model.ui.renamingFolder !== folder.id) {
+    const grip = button(undefined, "source-grip", `Move ${folder.title}`);
+    grip.title = "Drag to reorder, or use the arrow keys";
+    grip.dataset.focus = "grip|" + folder.id;
+    grip.append(svg(ICONS.grip));
+    grip.onpointerdown = event => dragItem(event, item, to => actions.moveFolderTo(folder.id, to), expand);
+    grip.onkeydown = event => {
+      const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      actions.moveFolder(folder.id, step);
+    };
+    row.prepend(grip);
+  }
+  item.append(row);
+  return item;
 }
 
 function resultButton(source, layer, feature, actions, focus) {

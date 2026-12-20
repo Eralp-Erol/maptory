@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "activeTask": "UI-05",
+  "activeTask": null,
   "tasks": [
     {
       "id": "OS-01",
@@ -118,7 +118,7 @@
     },
     {
       "id": "UI-05",
-      "status": "ready",
+      "status": "done",
       "title": "Layer folders: group sources in the Layers panel",
       "dependsOn": [
         "UI-04"
@@ -129,12 +129,14 @@
         "src/main.js"
       ],
       "browser": [
-        "tests/browser/layer-panel.spec.js"
+        "tests/browser/layer-panel.spec.js",
+        "tests/browser/folders.spec.js"
       ],
       "acceptance": [
         "Sources can be grouped into named folders that collapse, hide and reorder together",
         "Folders survive export and import; old files open unchanged",
-        "npm run agent:verify -- full passes"
+        "npm run agent:verify -- full passes",
+        "Done 2026-12-20: folder model in src/workspace.js, folder rows and menus in src/layer-panel.js, tests/folders.test.js and tests/browser/folders.spec.js"
       ]
     }
   ]

@@ -3,7 +3,8 @@
 // Claude runs with no built-in tools, no settings and no slash commands, in an empty folder, and must answer in the
 // reply schema. Its only tools come from maptory-data-mcp.mjs: read-only queries over the workspace snapshot the
 // page uploaded, plus an OpenStreetMap place lookup whose candidates are sent back with the reply. Only a page served by this dev server on loopback can call it: a custom header (so other sites
-// would need a CORS preflight, which is never answered), a same-host Origin and a loopback peer address.
+// would need a CORS preflight, which is never answered), a same-host Origin and a loopback peer address. Started
+// with MAPTORY_TAILNET=1, it also answers the owner through Tailscale Serve on their own tailnet (see allowed()).
 // Replies stream as Server-Sent Events: short status lines while Claude uses the data tools, then the reply.
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -37,13 +38,20 @@ const STATUS = {
   WebFetch: "Reading the page…",
 };
 
-export function allowed(req) {
+// tailnet ({ host, owner }, from tools/tailnet.mjs) is set only when the server was started for Tailscale Serve
+// (MAPTORY_TAILNET=1). Serve proxies from this computer, so the peer is still loopback; it passes the Mac's own
+// tailnet name as Host and the signed-in Tailscale user as Tailscale-User-Login. Only that exact name, over https,
+// and only the owner's own login are accepted: other people on a shared tailnet get no assistant.
+export function allowed(req, tailnet = null) {
   const host = req.headers.host ?? "";
   if (req.headers["x-maptory"] !== "1") return false;
-  if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) return false;
+  if (!LOOPBACK.includes(req.socket.remoteAddress)) return false;
   const origin = req.headers.origin;
-  if (origin && origin !== "http://" + host) return false;
-  return LOOPBACK.includes(req.socket.remoteAddress);
+  if (/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) return !origin || origin === "http://" + host;
+  if (!tailnet?.host || !tailnet.owner || host.replace(/:\d+$/, "") !== tailnet.host) return false;
+  // No Origin means a same-origin GET: any cross-origin call carries one, since the custom header forces CORS.
+  if (origin && origin !== "https://" + host) return false;
+  return req.headers["tailscale-user-login"] === tailnet.owner;
 }
 
 // mode "web" (AS-10): only WebSearch and WebFetch, its own prompt and schema, and never the snapshot's data tools.
@@ -107,7 +115,7 @@ function signedIn(command) {
   }));
 }
 
-export function bridgeHandlers({ command = "claude", timeout = 240000, root, workDir = root ? join(root, "work") : WORK_DIR, downloadOptions = {} } = {}) {
+export function bridgeHandlers({ command = "claude", timeout = 240000, root, workDir = root ? join(root, "work") : WORK_DIR, downloadOptions = {}, tailnet = null } = {}) {
   let version = null, busy = false;
   // One private folder per server, made on first use, for the workspace snapshot and place lookups.
   let dir = root ?? null;
@@ -140,7 +148,7 @@ export function bridgeHandlers({ command = "claude", timeout = 240000, root, wor
   }
 
   function status(req, res) {
-    if (req.method !== "GET" || !allowed(req)) return refuse(req, res);
+    if (req.method !== "GET" || !allowed(req, tailnet)) return refuse(req, res);
     // Only a found CLI is cached, so installing Claude Code while the server runs needs no restart.
     version ??= new Promise(ok => execFile(command, ["--version"], { timeout: 10000, env: claudeEnv() },
       (error, out) => ok(error ? null : String(out).trim())));
@@ -154,7 +162,7 @@ export function bridgeHandlers({ command = "claude", timeout = 240000, root, wor
   }
 
   function workspace(req, res) {
-    if (!allowed(req)) return refuse(req, res);
+    if (!allowed(req, tailnet)) return refuse(req, res);
     if (req.method === "DELETE") {
       // The snapshot, the place lookups and their cache all hold the owner's data.
       if (dir) for (const name of ["snapshot.json", LOG_FILE, "geocode-cache.json"]) rmSync(join(dir, name), { force: true });
@@ -170,7 +178,7 @@ export function bridgeHandlers({ command = "claude", timeout = 240000, root, wor
   }
 
   function chat(req, res) {
-    if (req.method !== "POST" || !allowed(req)) return refuse(req, res);
+    if (req.method !== "POST" || !allowed(req, tailnet)) return refuse(req, res);
     if (busy) return refuse(req, res, 429, "The assistant is still replying to the previous message.");
     readBody(req, res, MAX_MESSAGE, body => {
       const message = String(body?.message ?? "").trim();
@@ -236,7 +244,7 @@ User: ${message}` : message;
 
   // The owner clicked Add on a dataset from web search: fetch it with the guards in safe-download.mjs.
   function fetchDataset(req, res) {
-    if (req.method !== "POST" || !allowed(req)) return refuse(req, res);
+    if (req.method !== "POST" || !allowed(req, tailnet)) return refuse(req, res);
     readBody(req, res, 8192, body => {
       download(String(body?.url ?? ""), downloadOptions).then(
         file => send(res, 200, file),

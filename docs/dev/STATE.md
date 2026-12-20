@@ -36,13 +36,21 @@ Built from the approved mockups (frames A–D and 3, 4, 5, 7). Folders for layer
 - **Assistant setup:** when the bridge is missing, Claude Code isn't installed or the user is signed out, the panel shows three steps with Check again and a copy button for `claude auth login`. `/status` passes only `signedIn` (never the email or organisation).
 - **Basemap:** a map-tools button picks Map, Satellite or Hybrid, apart from the light/dark theme, and is remembered (`maptory.basemap`). The imagery is Sentinel-2 cloudless 2025 by EOX (no key; non-commercial use with credit, see README). Hybrid lays the OpenFreeMap names, main roads and borders over it. The basic view without WebGL hides the button.
 - **Fresh install:** opens the examples as ordinary, removable sources (World countries, Major cities, NYC Subway, Berlin vegan, Tokyo ramen; `starter` in `catalog.json`), saved at once. Ids come from `src/id.js`, which works without `crypto.randomUUID` (plain-http LAN, e.g. an iPad).
+- **Phone over Tailscale:** `npm run serve:tailnet` (port 5180, `MAPTORY_TAILNET=1`) plus `tailscale serve --https=8443`. The bridge then also answers this Mac's own tailnet name, only for the owner's `Tailscale-User-Login` (`allowed()`, `tools/tailnet.mjs`, SECURITY.md). A manifest and icons make it an "Add to Home Screen" app. On this Mac a worktree `~/Projects/maptory-local` detached at `main` is served by launchd (`com.maptory.local`, synced every 2 min by `com.maptory.local-sync` with `tools/local-serve-sync.sh`), so the phone shows what is on main. Never Funnel.
 - **Earlier phases (UI-03)** stay as built: hover and tap tolerance, the picker for overlapping records, bottom sheets on phones, flat surfaces and the data palette. `docs/ux-audit-2026-12-19.md` has the audit.
 
 Reviewed by the maintainer and merged to main on 2026-12-19. Layer folders follow as UI-05.
 
-## Active: UI-05, layer folders
+## Done: UI-05, layer folders
 
-Group sources into named folders in the Layers panel (collapse, hide and reorder together); keep them in export and import. Not started.
+Done on 2026-12-20; reviewed by the maintainer's go-ahead to finish and push.
+- `project.folders` (optional `{ id, title, collapsed? }`) and `source.folder`, checked in `checkWorkspace`; old files open unchanged. Model in `src/workspace.js`: `listEntries`, `addFolder`, `moveToFolder`, `moveFolder`, `renameFolder`, `setFolderCollapsed`, `removeFolder` (ungroup); a folder's sources are always drawn next to each other, and an empty folder goes away.
+- Layers panel: a folder row (grip, chevron, name, source count, one eye for all, ⋯ menu: Zoom to, Collapse, Move up/down, Rename, Ungroup). A source's menu has Move to <folder>, New folder… and Take out of <folder>; Move up/down stay inside its folder. Changes have Undo; collapsing is saved but has none.
+- Tests: `tests/folders.test.js`, `tests/browser/folders.spec.js`.
+
+## Active
+
+No active task. Candidates are under Later.
 
 ## Later
 

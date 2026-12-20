@@ -1,6 +1,7 @@
 import {
   addSources, workspace, checkWorkspace, layerKey, moveLayer, moveSource, removeSource, renameSource, replaceDataset,
   retitle, sourceOrder, stackedLayers, starterDatasets, workspaceTitle,
+  addFolder, listEntries, moveFolder, moveToFolder, removeFolder, renameFolder, setFolderCollapsed,
 } from "./workspace.js";
 import { paletteColor } from "./palette.js";
 import { bottomSheet } from "./sheet.js";
@@ -24,7 +25,7 @@ const rendered = new Map();
 let project, active, mapLayers, selected, viewer, loadNumber = 0, returnFocus;
 // One search runs across every source. The list shows one open source and one open layer at a time.
 let searchText = "";
-const ui = { openSource: null, openLayer: null, view: "all", renaming: null, adding: false };
+const ui = { openSource: null, openLayer: null, view: "all", renaming: null, renamingFolder: null, adding: false };
 // Search groups opened beyond their first rows, by layer key.
 const more = new Map();
 // "Show only this": the visibility of every source from before, for "Show all again".
@@ -345,6 +346,7 @@ function applyProject(next) {
   active = next.sources.find(item => item.id === active?.id) ?? next.sources[0];
   if (!next.sources.some(source => source.id === ui.openSource)) ui.openSource = ui.openLayer = null;
   if (ui.renaming && !next.sources.some(source => source.id === ui.renaming)) ui.renaming = null;
+  if (ui.renamingFolder && !next.folders?.some(folder => folder.id === ui.renamingFolder)) ui.renamingFolder = null;
   if (solo && !next.sources.some(source => source.id === solo.sourceId)) solo = null;
   mapLayers = renderLayers(next);
   showWorkspaceName();
@@ -421,7 +423,7 @@ function resetView() {
   $("search").value = "";
   more.clear();
   solo = null;
-  Object.assign(ui, { openSource: null, openLayer: null, view: "all", renaming: null, adding: false });
+  Object.assign(ui, { openSource: null, openLayer: null, view: "all", renaming: null, renamingFolder: null, adding: false });
 }
 function openFile(raw) {
   const next = raw.format === "maptory-workspace" ? checkWorkspace(raw) : workspace([raw]);
@@ -625,6 +627,86 @@ function finishRename(sourceId, value, save) {
   }
   document.querySelector(`[data-focus="${CSS.escape("open|" + sourceId)}"]`)?.focus();
 }
+// Folders: a source's index within its part of the list (its folder, or the entries outside folders).
+function listIndex(id) {
+  const entries = listEntries(project);
+  const folder = entries.find(entry => entry.sources?.some(source => source.id === id));
+  return (folder ? folder.sources : entries).findIndex(item => item.id === id);
+}
+const folderOf = folderId => project.folders?.find(folder => folder.id === folderId);
+// A folder change with its own Undo and notice; focus goes back to the row it was made from.
+function commitFolderChange(next, text, focus) {
+  if (next === project) return renderPanel();
+  setUndo(project);
+  commitProject(next, { quiet: true });
+  transientNotice(text, undoAction());
+  if (focus) document.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
+}
+function newFolder(sourceId) {
+  const source = project.sources.find(item => item.id === sourceId);
+  const taken = new Set((project.folders ?? []).map(folder => folder.title));
+  let title = "New folder";
+  for (let n = 2; taken.has(title); n++) title = `New folder ${n}`;
+  const { project: next, folder } = addFolder(project, title, [sourceId]);
+  setUndo(project);
+  commitProject(next, { quiet: true });
+  transientNotice(`${source.dataset.title} is now in a new folder.`, undoAction());
+  folderActions.renameFolder(folder.id);
+}
+function setFolderVisibility(folderId, visible) {
+  setVisibilities({ ...project, sources: project.sources.map(source => source.folder === folderId ? { ...source, visible } : source) });
+}
+const folderActions = {
+  newFolder,
+  setFolderVisibility,
+  moveToFolder(sourceId, folderId) {
+    const source = project.sources.find(item => item.id === sourceId);
+    const was = folderOf(source.folder);
+    const next = moveToFolder(project, sourceId, folderId);
+    commitFolderChange(next, folderId ? `Moved ${source.dataset.title} to ${folderOf(folderId).title}.`
+      : `Took ${source.dataset.title} out of ${was.title}.`, "open|" + sourceId);
+  },
+  collapseFolder(folderId, collapsed) {
+    project = setFolderCollapsed(project, folderId, collapsed);
+    renderPanel();
+    saveWorkspace();
+  },
+  moveFolder: (folderId, step) => folderActions.moveFolderTo(folderId, listEntries(project).findIndex(entry => entry.id === folderId) + step),
+  moveFolderTo(folderId, index) {
+    const next = moveFolder(project, folderId, index);
+    const entries = listEntries(next);
+    const below = entries[entries.findIndex(entry => entry.id === folderId) + 1];
+    const name = entry => entry.source?.dataset.title ?? entry.folder.title;
+    commitFolderChange(next, below ? `${folderOf(folderId).title} is now drawn above ${name(below)}.`
+      : `${folderOf(folderId).title} is now drawn at the bottom.`, "grip|" + folderId);
+  },
+  renameFolder(folderId) {
+    ui.renamingFolder = folderId;
+    renderPanel();
+    const input = document.querySelector(".folder-row .source-rename");
+    input?.focus();
+    input?.select();
+  },
+  finishFolderRename(folderId, value, save) {
+    ui.renamingFolder = null;
+    const next = save ? renameFolder(project, folderId, value) : project;
+    commitFolderChange(next, `Renamed to ${next.folders?.find(folder => folder.id === folderId)?.title}.`, "open|" + folderId);
+    if (next === project) document.querySelector(`[data-focus="${CSS.escape("open|" + folderId)}"]`)?.focus();
+  },
+  removeFolder(folderId) {
+    const title = folderOf(folderId).title;
+    commitFolderChange(removeFolder(project, folderId), `Ungrouped ${title}; its sources stay on the map.`);
+  },
+  zoomToFolder(folderId) {
+    const features = project.sources.filter(source => source.folder === folderId).flatMap(source => stateOf(source).selection.result);
+    if (!features.length) {
+      transientNotice(`Nothing to show from ${folderOf(folderId).title}: it is hidden or no records match.`);
+      return;
+    }
+    if (compactExplorer.matches) explore(false);
+    fitFeatures(features, 250);
+  },
+};
 function scrollToItem(selector) {
   if (!explorerIsOpen()) return;
   queueMicrotask(() => document.querySelector(selector)?.scrollIntoView({ block: "nearest" }));
@@ -662,8 +744,10 @@ const panelActions = {
   },
   solo: showOnly,
   reviewSource: sourceId => editor.reviewSource(sourceId),
-  moveSource: (sourceId, step) => moveSourceTo(sourceId, sourceOrder(project).findIndex(source => source.id === sourceId) + step),
+  moveSource: (sourceId, step) => moveSourceTo(sourceId, listIndex(sourceId) + step),
   moveSourceTo,
+  listEntries,
+  ...folderActions,
   renameSource(sourceId) {
     ui.renaming = sourceId;
     renderPanel();
@@ -982,7 +1066,7 @@ function exportName(project, dataset, wholeMap, date = new Date()) {
 function exportWorkspace() {
   if (!project?.sources.length) return;
   const dataset = active?.dataset;
-  const whole = project.sources.length !== 1 || project.groups.length || project.layerOrder?.length || project.title || active?.visible === false;
+  const whole = project.sources.length !== 1 || project.groups.length || project.layerOrder?.length || project.folders?.length || project.title || active?.visible === false;
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(whole ? project : dataset) + "\n"], { type: "application/json" }),
   );

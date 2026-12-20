@@ -6,7 +6,8 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { bridgeHandlers, claudeEnv, parseReply, ROUTE, toolStatus } from "../tools/claude-bridge.mjs";
+import { allowed, bridgeHandlers, claudeEnv, parseReply, ROUTE, toolStatus } from "../tools/claude-bridge.mjs";
+import { parseTailnet, readTailnet } from "../tools/tailnet.mjs";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 
@@ -255,4 +256,41 @@ test("dataset downloads accept public CSV and GeoJSON only, with redirects, size
   } finally {
     files.close();
   }
+});
+
+const tailnet = { host: "mac.example.ts.net", owner: "owner@example.com" };
+const req = (headers, remoteAddress = "127.0.0.1") => ({ headers: { "x-maptory": "1", ...headers }, socket: { remoteAddress } });
+const viaServe = (extra = {}) => req({ host: "mac.example.ts.net:8443", origin: "https://mac.example.ts.net:8443",
+  "tailscale-user-login": "owner@example.com", ...extra });
+
+test("tailnet access: answers the owner through Tailscale Serve only when started for it", () => {
+  assert.equal(allowed(viaServe(), tailnet), true);
+  assert.equal(allowed(viaServe({ origin: undefined }), tailnet), true);
+  assert.equal(allowed(viaServe()), false);
+  assert.equal(allowed(viaServe(), { host: tailnet.host, owner: null }), false);
+});
+
+test("tailnet access: refuses other tailnet users, other names, plain http and remote peers", () => {
+  assert.equal(allowed(viaServe({ "tailscale-user-login": "guest@example.com" }), tailnet), false);
+  assert.equal(allowed(viaServe({ "tailscale-user-login": undefined }), tailnet), false);
+  assert.equal(allowed(viaServe({ host: "other.example.ts.net", origin: "https://other.example.ts.net" }), tailnet), false);
+  assert.equal(allowed(viaServe({ origin: "http://mac.example.ts.net:8443" }), tailnet), false);
+  assert.equal(allowed(viaServe({ origin: "https://evil.example" }), tailnet), false);
+  assert.equal(allowed(viaServe({ origin: "null" }), tailnet), false);
+  assert.equal(allowed(viaServe({ "x-maptory": "" }), tailnet), false);
+  assert.equal(allowed({ ...viaServe(), socket: { remoteAddress: "100.64.0.2" } }, tailnet), false);
+});
+
+test("tailnet access: keeps loopback as before", () => {
+  assert.equal(allowed(req({ host: "127.0.0.1:5175", origin: "http://127.0.0.1:5175" })), true);
+  assert.equal(allowed(req({ host: "localhost:5175" })), true);
+  assert.equal(allowed(req({ host: "127.0.0.1:5175", origin: "https://evil.example" })), false);
+  assert.equal(allowed(req({ host: "127.0.0.1:5175" }, "192.168.1.4")), false);
+});
+
+test("tailnet access: reads this computer's name and owner from tailscale status", () => {
+  const status = { Self: { DNSName: "mac.example.ts.net.", UserID: 7 }, User: { 7: { LoginName: "owner@example.com" } } };
+  assert.deepEqual(parseTailnet(status), tailnet);
+  assert.deepEqual(readTailnet(() => JSON.stringify(status)), tailnet);
+  assert.deepEqual(readTailnet(() => { throw new Error("not running"); }), { host: null, owner: null });
 });

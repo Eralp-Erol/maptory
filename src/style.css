@@ -809,6 +809,10 @@ body.explorer-collapsed #explorer { display: none; }
 .source-item.drop-before::before { top: -1px; }
 .source-item.drop-after::after { bottom: -1px; }
 .source-rename { flex: 1; min-width: 0; margin: 3px 4px 3px 2px; padding: 6px 8px; border: 0; border-radius: 6px; background: rgb(var(--surface-1)); font-size: 14px; font-weight: 620; outline: 2px solid rgb(var(--accent)); }
+.folder-mark { display: grid; place-items: center; flex: none; color: rgb(var(--ink-subtle)); }
+.folder-mark svg { width: 16px; height: 16px; }
+.folder-sources { padding-left: 14px; }
+.folder-row.dim .folder-mark { opacity: .45; }
 .source-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 2px 0 10px 20px; }
 .source-credit { justify-self: start; margin: 0 0 2px 4px; font-size: 12px; }
 .source-body > .eye-option { margin: 0; }

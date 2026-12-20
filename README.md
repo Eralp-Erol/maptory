@@ -50,6 +50,7 @@ The demos span several continents and kinds of data. They are built by `tools/bu
 
 - **Open and export.** **Open** replaces the workspace with a `.maptory.json` file. maptory asks first and offers to export the current one, and **Undo** brings it back. **Export** saves the whole workspace.
 - **Several sources.** Each source keeps its own search, filters and view. The map shows all of them. **Layers** toggles sources, layers and groups. **Show all** fits every visible result.
+- **Folders.** A source's ⋯ menu puts it in a new or existing folder. A folder collapses, hides and moves with all its sources, and its own menu renames or ungroups it (the sources stay). Folders are saved with the map and in exported files.
 - **Studio** adds and removes sources, sets draw order, styles, groups and detail fields, and reviews proposals. Nothing changes until **Apply**, and **Undo** reverses it. Original files are never modified.
 - **Tables.** CSV files and JSON record arrays go through a mapping review. You choose the title, latitude and longitude columns, and see how many rows map, which are blank and which are invalid. Every original row is kept, mapped or not.
 - **Google Maps saved lists.** CSVs from Google Takeout's *Saved* export can become one source with a layer per list. Places are joined only by explicit Google identifiers, never by name.
@@ -86,11 +87,23 @@ The assistant exists only on the development server. `npm run build` produces a 
 - **Location lookups are tied to one row.** The place lookup is the only tool that reaches the internet. It accepts only a row that has no location yet, and only words from that row's own cells. A planted instruction therefore cannot send other rows, notes or the workspace summary out (`checkGeocode` in `tools/assistant-data.mjs`).
 - **Nothing applies itself.** Every reply is checked against the workspace before it is shown. Data changes (mappings, repairs, layer proposals, estimated locations) open in Studio as a diff and apply only when you press **Apply**. View changes can be undone with one click. Estimated coordinates are taken only from places OpenStreetMap actually returned, and are marked as estimates.
 - **Web search is separate.** It runs as a separate session that never sees the workspace. Files are downloaded only when you press **Add**, only from public http(s) addresses (never this computer or the local network), up to 50 MB, and only as CSV, JSON or GeoJSON.
-- **The bridge only answers this computer.** It accepts requests only from loopback addresses, with the page's own origin and a custom header.
+- **The bridge only answers this computer.** It accepts requests only from loopback addresses, with the page's own origin and a custom header. The one exception is opt-in: `npm run serve:tailnet`, below.
 
 Replies are shown as plain text. Claude is also told to treat file contents as data and to point out text that tries to give it instructions. Prompt injection cannot be ruled out completely, though, so review proposals before applying them. See [SECURITY.md](SECURITY.md) for the full model.
 
 The panel offers a model choice (Opus, Sonnet, Haiku or the CLI default) and a history of past conversations. Both are stored only in this browser.
+
+### Use it on your phone (Tailscale)
+
+The assistant needs the development server on your computer, but your phone or tablet can use it through [Tailscale](https://tailscale.com), over HTTPS and only inside your own tailnet:
+
+1. Install Tailscale on the computer and the phone, signed in to the same account.
+2. On the computer, run `npm run serve:tailnet` (port 5180), then publish it to your tailnet: `tailscale serve --bg --https=8443 http://127.0.0.1:5180`.
+3. On the phone, open `https://<computer>.<tailnet>.ts.net:8443`. In Safari choose **Share › Add to Home Screen** to open maptory like an app.
+
+In this mode the dev server accepts only this computer's own tailnet name as a host, and the assistant answers only requests that Tailscale Serve marks as coming from the computer owner's own Tailscale login. Other people on a shared tailnet can see the map but not the assistant. **Never use Tailscale Funnel**: it would put the page, and Claude Code signed in with your account, on the public internet. Turn it off with `tailscale serve --https=8443 off`.
+
+To keep it running, serve a separate worktree detached at `main` with a login item (for example a launchd agent running `npm run serve:tailnet`). `tools/local-serve-sync.sh` moves that worktree to `main`'s latest commit; run it every few minutes, so the phone always gets what is on `main` and never a branch you are working on. Data on the phone stays in the phone's browser; it is a separate copy from the one on your computer.
 
 ## File format
 
@@ -106,6 +119,8 @@ A package includes `format: "maptory"`, `version: 1`, a stable `id`, a display `
 | `details`            | `titleField` and ordered `fields` containing a property key and human-readable label. `related[]` entries join a feature's scalar or array-valued `field` to a named record `table`, with their own `label`, `titleField` and `fields`.                                                                     |
 | `records`            | Named tables of records keyed by ID. Every reference declared by a join must resolve within the file.                                                                                                                                                                                                       |
 | `source`, `metadata` | Optional attribution with a title and HTTP(S) URL. Additional provenance, source tables and extension metadata travel with the file.                                                                                                                                                                        |
+
+A whole map is saved as `format: "maptory-workspace"`, `version: 1`, with `sources[]` (each an `id` and its package as `dataset`, plus optional `visible` and `folder`), `groups[]` and `revision`. Optional fields: a `title`, a `layerOrder` of layer keys, and `folders[]` of `{ id, title, collapsed? }`; every `folder` named on a source must be listed there. Files without the optional fields open unchanged.
 
 ## Development
 
