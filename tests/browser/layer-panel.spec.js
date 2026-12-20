@@ -56,7 +56,7 @@ test.beforeEach(async ({ page }) => {
   await expect(names(page)).toHaveText(["Beta", "Alpha"]);
 });
 
-test("sources are collapsed rows; one opens at a time, and its layers hide, restyle with Undo and change order", async ({ page }) => {
+test("sources are collapsed rows; several open at once, and its layers hide, restyle with Undo and change order", async ({ page }) => {
   await expect(page.locator("#workspace-name")).toHaveText("Untitled map");
   await expect(page.locator(".source-expand").first()).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".layer-row")).toHaveCount(0);
@@ -64,9 +64,11 @@ test("sources are collapsed rows; one opens at a time, and its layers hide, rest
   await openSource(page, "Alpha");
   await expect(page.locator(".layer-row")).toHaveCount(1);
   await openSource(page, "Beta");
-  // Opening another source closes the first.
-  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "false");
-  await openSource(page, "Alpha");
+  // Several sources stay open at once; closing one leaves the other open.
+  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "true");
+  await page.locator(".source-expand", { hasText: "Beta" }).click();
+  await expect(page.locator(".source-expand", { hasText: "Beta" })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "true");
   const alpha = page.locator(".source-item", { hasText: "Alpha" });
 
   await alpha.getByRole("checkbox", { name: "Alpha points", exact: true }).uncheck();
@@ -307,7 +309,7 @@ test("the map name is renamed from its menu, undone, kept after a reload and in 
   await expect(page.locator("#error")).toContainText("Invalid workspace title.");
 });
 
-test("New map empties the map, says how to start, and Undo brings the map back", async ({ page }) => {
+test("New map keeps the old map in the menu and starts an empty one that says how to start", async ({ page }) => {
   await mapMenu(page, "New map");
   await expect(page.locator("#workspace-name")).toHaveText("Empty map");
   await expect(page.locator("#empty-workspace")).toBeVisible();
@@ -318,8 +320,8 @@ test("New map empties the map, says how to start, and Undo brings the map back",
   await page.locator("#workspace-name").click();
   await expect(page.locator("#map-menu").getByRole("menuitem", { name: "New map" })).toBeDisabled();
   await expect(page.locator("#map-menu").getByRole("menuitem", { name: "Export map file" })).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await page.locator("#notice").getByRole("button", { name: "Undo" }).click();
+  // The previous map waits in the menu and opens again with its sources.
+  await page.locator("#map-list").getByRole("menuitemradio", { name: /Untitled map/ }).click();
   await expect(names(page)).toHaveText(["Beta", "Alpha"]);
   await expect(page.locator("#empty-workspace")).toBeHidden();
 });

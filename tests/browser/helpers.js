@@ -20,7 +20,7 @@ export async function openSource(page, title) {
 export async function openLayer(page, label) {
   const button = page.locator(".layer-open", { hasText: label }).first();
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  await expect(page.locator(".layer-body")).toBeVisible();
+  await expect(page.locator(".layer-item", { has: button }).locator(".layer-body")).toBeVisible();
 }
 
 // A source's ⋯ menu, then one of its items.

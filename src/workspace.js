@@ -49,25 +49,41 @@ export function checkWorkspace(project) {
     for (const layer of source.dataset.layers)
       if (layer.group && !ids.has(layer.group)) throw Error("Unknown group.");
   }
-  // Folders are optional too: a folder holds whole sources ({ id, title, collapsed? }), named on each source.
+  // Folders are optional too ({ id, title, collapsed? }). The Layers list is a tree (project.tree) of
+  // { source: id } and { folder: id, children } nodes; UI-05 files named the folder on each source instead.
+  const folderIds = new Set();
   if (project.folders !== undefined) {
     if (!Array.isArray(project.folders)) throw Error("Invalid folders.");
-    const folders = new Set();
     for (const folder of project.folders) {
-      if (typeof folder?.id !== "string" || !folder.id || folders.has(folder.id) ||
+      if (typeof folder?.id !== "string" || !folder.id || folderIds.has(folder.id) ||
           typeof folder.title !== "string" || !folder.title.trim() || folder.title.length > TITLE_LIMIT ||
           (folder.collapsed !== undefined && typeof folder.collapsed !== "boolean"))
         throw Error("Invalid folder.");
-      folders.add(folder.id);
+      folderIds.add(folder.id);
     }
-    for (const source of project.sources)
-      if (source.folder !== undefined && !folders.has(source.folder)) throw Error("Unknown folder.");
-  } else if (project.sources.some(source => source.folder !== undefined)) throw Error("Unknown folder.");
+  }
+  for (const source of project.sources)
+    if (source.folder !== undefined && (typeof source.folder !== "string" || !folderIds.has(source.folder))) throw Error("Unknown folder.");
+  if (project.tree !== undefined) {
+    const walk = (nodes, depth) => {
+      if (!Array.isArray(nodes) || depth > MAX_DEPTH) throw Error("Invalid layer tree.");
+      for (const node of nodes) {
+        if (typeof node?.source === "string" && node.folder === undefined) continue;
+        if (typeof node?.folder !== "string" || node.source !== undefined) throw Error("Invalid layer tree.");
+        walk(node.children, depth + 1);
+      }
+    };
+    walk(project.tree, 0);
+  } else if (project.folders?.length) project.tree = legacyTree(project);
+  for (const source of project.sources) delete source.folder;
+  if (!project.folders?.length) delete project.folders;
   if (project.layerOrder !== undefined) {
     const keys = new Set(layerEntries(project).map(entry => entry.key));
     if (!Array.isArray(project.layerOrder) || !project.layerOrder.every(key => keys.delete(key)))
       throw Error("Invalid layer order.");
   }
+  // Unknown or repeated ids in the tree are dropped; sources and folders it leaves out go on top.
+  if (project.tree !== undefined) project.tree = rawTree(treeOf(project));
   return project;
 }
 
@@ -114,21 +130,64 @@ export function sourceOrder(project) {
   return [...project.sources].sort((a, b) => (top.get(b.id) ?? -1) - (top.get(a.id) ?? -1));
 }
 
-// The Layers list as entries, the one drawn on top first: a source on its own, or a folder with its sources. A
-// folder sits where its top source is drawn; its sources are kept next to each other in the drawing order.
-export function listEntries(project) {
+// The Layers list as a tree, the one drawn on top first: { id, source } or { id, folder, children } nodes.
+// Without project.tree (no folder was ever made) it follows the drawing order. Sources and folders the tree does
+// not name (just added) sit on top, where a new source is drawn.
+export const MAX_DEPTH = 6;
+export function treeOf(project) {
+  const sources = new Map(project.sources.map(source => [source.id, source]));
   const folders = new Map((project.folders ?? []).map(folder => [folder.id, folder]));
-  const entries = [], byFolder = new Map();
-  for (const source of sourceOrder(project)) {
-    const folder = folders.get(source.folder);
-    if (!folder) { entries.push({ id: source.id, source }); continue; }
-    let entry = byFolder.get(folder.id);
-    if (!entry) byFolder.set(folder.id, entry = { id: folder.id, folder, sources: [] }), entries.push(entry);
-    entry.sources.push(source);
-  }
-  return entries;
+  const placed = new Set();
+  const build = nodes => (nodes ?? []).flatMap(node => {
+    const id = node.folder ?? node.source;
+    if (placed.has(id)) return [];
+    if (node.folder !== undefined) {
+      const folder = folders.get(id);
+      if (!folder) return build(node.children);
+      placed.add(id);
+      return [{ id, folder, children: build(node.children) }];
+    }
+    const source = sources.get(id);
+    if (!source) return [];
+    placed.add(id);
+    return [{ id, source }];
+  });
+  const tree = build(project.tree);
+  const looseFolders = [...folders.values()].filter(folder => !placed.has(folder.id)).map(folder => ({ id: folder.id, folder, children: [] }));
+  const looseSources = sourceOrder(project).filter(source => !placed.has(source.id)).map(source => ({ id: source.id, source }));
+  return [...looseFolders, ...looseSources, ...tree];
 }
-const flatten = entries => entries.flatMap(entry => entry.source ? [entry.source] : entry.sources);
+export const listEntries = treeOf;
+export const flatSources = nodes => nodes.flatMap(node => node.source ? [node.source] : flatSources(node.children));
+const rawTree = nodes => nodes.map(node => node.source ? { source: node.id } : { folder: node.id, children: rawTree(node.children) });
+const cloneTree = nodes => nodes.map(node => node.children ? { ...node, children: cloneTree(node.children) } : { ...node });
+function locate(nodes, id, parent = null) {
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    if (node.id === id) return { list: nodes, index, node, parent };
+    const inside = node.children && locate(node.children, id, node);
+    if (inside) return inside;
+  }
+  return null;
+}
+// How many folder levels a node takes up: 0 for a source, 1 for a folder plus its deepest subfolder.
+const folderHeight = node => node.children ? 1 + Math.max(0, ...node.children.map(folderHeight)) : 0;
+function folderLevel(tree, folderId) {
+  let level = 0, hit = locate(tree, folderId);
+  while (hit?.parent) { level++; hit = locate(tree, hit.parent.id); }
+  return level;
+}
+// UI-05 files: each source named its folder, and a folder sat where its top source was drawn.
+function legacyTree(project) {
+  const tree = [], byFolder = new Map();
+  for (const source of sourceOrder(project)) {
+    if (!source.folder) { tree.push({ source: source.id }); continue; }
+    let node = byFolder.get(source.folder);
+    if (!node) byFolder.set(source.folder, node = { folder: source.folder, children: [] }), tree.push(node);
+    node.children.push({ source: source.id });
+  }
+  return tree;
+}
 
 // Draws the sources in this order, top first. Each source's layers keep their order among themselves.
 function drawInOrder(project, list) {
@@ -137,75 +196,105 @@ function drawInOrder(project, list) {
   const layerOrder = sources.flatMap(source => stack.filter(entry => entry.source.id === source.id).map(entry => entry.key));
   return { ...project, sources, layerOrder, revision: project.revision + 1 };
 }
-// Folders without sources go away, and a folder's sources are drawn next to each other.
-function tidyFolders(project) {
-  if (!project.folders) return project;
-  const used = new Set(project.sources.map(source => source.folder).filter(Boolean));
-  const folders = project.folders.filter(folder => used.has(folder.id));
-  const next = { ...project, folders };
-  if (!folders.length) delete next.folders;
-  return next;
-}
-function regroup(project) {
-  const next = tidyFolders(project);
-  return next.folders ? drawInOrder(next, flatten(listEntries(next))) : next;
+function setTree(project, tree) {
+  return drawInOrder({ ...project, tree: rawTree(tree) }, flatSources(tree));
 }
 
-// Moves a source to a place in its part of the list: among its folder's sources when it is in a folder, else
-// among the list's entries (sources and folders). A source higher in the list is drawn above those below it.
-export function moveSource(project, sourceId, index) {
-  const entries = listEntries(project);
-  const folder = entries.find(entry => entry.sources?.some(source => source.id === sourceId));
-  const list = folder ? folder.sources : entries;
-  const from = list.findIndex(item => item.id === sourceId);
-  const to = Math.max(0, Math.min(index, list.length - 1));
-  if (from < 0 || from === to) return project;
-  list.splice(to, 0, ...list.splice(from, 1));
-  return drawInOrder(project, flatten(entries));
+// The folder a source or folder is in, or null.
+export function parentOf(project, id) {
+  return locate(treeOf(project), id)?.parent?.folder ?? null;
 }
-// Moves a whole folder to a place among the list's entries.
-export function moveFolder(project, folderId, index) {
-  const entries = listEntries(project);
-  const from = entries.findIndex(entry => entry.folder?.id === folderId);
-  const to = Math.max(0, Math.min(index, entries.length - 1));
-  if (from < 0 || from === to) return project;
-  entries.splice(to, 0, ...entries.splice(from, 1));
-  return drawInOrder(project, flatten(entries));
+// Every source inside a folder, its subfolders included.
+export function folderSources(project, folderId) {
+  const hit = locate(treeOf(project), folderId);
+  return hit?.node.children ? flatSources(hit.node.children) : [];
 }
+// The folders as a flat list in tree order, with their level, for menus.
+export function folderList(project) {
+  const out = [];
+  const walk = (nodes, level) => nodes.forEach(node => {
+    if (!node.folder) return;
+    out.push({ folder: node.folder, level });
+    walk(node.children, level + 1);
+  });
+  walk(treeOf(project), 0);
+  return out;
+}
+
+// Moves a source or folder into a folder (null: the top level) at an index of that folder's list, counted without
+// the moved item. Higher in the list is drawn on top. A folder cannot go inside itself or nest deeper than allowed.
+export function moveNode(project, id, parentId = null, index = 0) {
+  const tree = cloneTree(treeOf(project));
+  const from = locate(tree, id);
+  if (!from) throw Error("Unknown item.");
+  const target = parentId ? locate(tree, parentId) : null;
+  if (parentId && !target?.node.children) throw Error("Invalid folder.");
+  if (parentId && (parentId === id || (from.node.children && locate(from.node.children, parentId))))
+    throw Error("A folder cannot go inside itself.");
+  if ((parentId ? folderLevel(tree, parentId) + 1 : 0) + folderHeight(from.node) > MAX_DEPTH) throw Error(`Folders nest at most ${MAX_DEPTH} deep.`);
+  const list = target ? target.node.children : tree;
+  from.list.splice(from.index, 1);
+  const at = Math.max(0, Math.min(index, list.length));
+  if (list === from.list && at === from.index) return project;
+  list.splice(at, 0, from.node);
+  return setTree(project, tree);
+}
+// Moves a source or folder to a place among its siblings.
+export function moveSource(project, id, index) {
+  const hit = locate(treeOf(project), id);
+  return hit ? moveNode(project, id, hit.parent?.id ?? null, index) : project;
+}
+export const moveFolder = moveSource;
 
 const cleanTitle = title => String(title ?? "").replace(/\s+/g, " ").trim().slice(0, TITLE_LIMIT);
-// A new folder holding these sources. It takes the place of the highest of them.
-export function addFolder(project, title, sourceIds) {
+// A new folder. With sources, it takes the place of the highest of them and holds them; without, it is an empty
+// folder at the top of parentId (or of the list).
+export function addFolder(project, title, sourceIds = [], parentId = null) {
   const clean = cleanTitle(title);
-  const members = new Set(sourceIds);
-  if (!clean || !members.size || ![...members].every(id => project.sources.some(source => source.id === id)))
-    throw Error("Invalid folder.");
+  if (!clean || !sourceIds.every(id => project.sources.some(source => source.id === id))) throw Error("Invalid folder.");
   const folder = { id: newId(), title: clean };
-  const next = {
-    ...project,
-    folders: [...(project.folders ?? []), folder],
-    sources: project.sources.map(source => members.has(source.id) ? { ...source, folder: folder.id } : source),
-  };
-  return { project: regroup(next), folder };
+  const next = { ...project, folders: [...(project.folders ?? []), folder] };
+  const tree = cloneTree(treeOf(project));
+  const node = { id: folder.id, folder, children: [] };
+  const members = flatSources(tree).filter(source => sourceIds.includes(source.id));
+  if (members.length) {
+    const first = locate(tree, members[0].id);
+    first.list.splice(first.index, 0, node);
+    for (const source of members) {
+      const hit = locate(tree, source.id);
+      hit.list.splice(hit.index, 1);
+      node.children.push(hit.node);
+    }
+  } else {
+    const parent = parentId ? locate(tree, parentId) : null;
+    if (parentId && !parent?.node.children) throw Error("Invalid folder.");
+    if (parentId && folderLevel(tree, parentId) + 1 >= MAX_DEPTH) throw Error(`Folders nest at most ${MAX_DEPTH} deep.`);
+    (parent ? parent.node.children : tree).unshift(node);
+  }
+  return { project: setTree(next, tree), folder };
 }
-// Puts a source into a folder (at the folder's bottom), or takes it out (null): it then sits just below the folder.
-export function moveToFolder(project, sourceId, folderId) {
+// Puts a source (or folder) at the bottom of a folder, or takes it out (null): it then sits just below the folder
+// it was in.
+export function moveToFolder(project, id, folderId) {
+  const tree = treeOf(project);
+  const hit = locate(tree, id);
+  if (!hit || (folderId && !project.folders?.some(folder => folder.id === folderId))) throw Error("Invalid folder.");
+  if ((hit.parent?.id ?? null) === (folderId ?? null)) return project;
+  if (folderId) return moveNode(project, id, folderId, Infinity);
+  const outer = locate(tree, hit.parent.id);
+  return moveNode(project, id, outer.parent?.id ?? null, outer.index + 1);
+}
+// A copy of a source, just below it: same data and style, its own id, visibility and filters.
+export function duplicateSource(project, sourceId) {
   const source = project.sources.find(item => item.id === sourceId);
-  if (!source || (folderId && !project.folders?.some(folder => folder.id === folderId))) throw Error("Invalid folder.");
-  if ((source.folder ?? null) === (folderId ?? null)) return project;
-  const order = flatten(listEntries(project));
-  const was = order.indexOf(source);
-  const list = order.filter(item => item !== source);
-  const moved = { ...source };
-  if (folderId) moved.folder = folderId;
-  else delete moved.folder;
-  const anchor = folderId ?? source.folder;
-  const members = list.filter(item => item.folder === anchor);
-  // The last source leaving its folder stays where it was.
-  const at = members.length ? list.indexOf(members.at(-1)) + 1 : was;
-  list.splice(at, 0, moved);
-  const next = { ...project, sources: project.sources.map(item => item === source ? moved : item) };
-  return regroup(drawInOrder(next, list));
+  if (!source) throw Error("Unknown source.");
+  const copy = { ...structuredClone(source), id: newId() };
+  copy.dataset.title = cleanTitle(`${source.dataset.title} (copy)`);
+  const next = { ...project, sources: [...project.sources, copy] };
+  const tree = cloneTree(treeOf(project));
+  const at = locate(tree, sourceId);
+  at.list.splice(at.index + 1, 0, { id: copy.id, source: copy });
+  return { project: setTree(next, tree), source: copy };
 }
 export function renameFolder(project, folderId, title) {
   const clean = cleanTitle(title);
@@ -221,19 +310,15 @@ export function setFolderCollapsed(project, folderId, collapsed) {
   else delete changed.collapsed;
   return { ...project, folders: project.folders.map(item => item === folder ? changed : item), revision: project.revision + 1 };
 }
-// The folder goes; its sources stay where they are, outside any folder.
+// The folder goes; what it held takes its place.
 export function removeFolder(project, folderId) {
   if (!project.folders?.some(folder => folder.id === folderId)) return project;
-  const next = {
-    ...project,
-    sources: project.sources.map(source => {
-      if (source.folder !== folderId) return source;
-      const { folder, ...rest } = source;
-      return rest;
-    }),
-    revision: project.revision + 1,
-  };
-  return tidyFolders(next);
+  const tree = cloneTree(treeOf(project));
+  const hit = locate(tree, folderId);
+  hit.list.splice(hit.index, 1, ...hit.node.children);
+  const next = { ...project, folders: project.folders.filter(folder => folder.id !== folderId) };
+  if (!next.folders.length) delete next.folders;
+  return setTree(next, tree);
 }
 
 // Renames one source (its data set); the name is shown in the list and in exports.
@@ -388,7 +473,8 @@ export function removeSource(project, sourceId) {
   next.sources = next.sources.filter(s => s.id !== sourceId);
   const used = new Set(next.sources.flatMap(s => s.dataset.layers.map(l => l.group)));
   next.groups = next.groups.filter(g => used.has(g));
-  return pruneLayerOrder(tidyFolders(next));
+  if (next.tree) next.tree = rawTree(treeOf(next));
+  return pruneLayerOrder(next);
 }
 
 // The datasets of the examples marked as starters, which a fresh install opens ("World countries" is not one:

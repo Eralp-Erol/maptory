@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="theme-color" content="#faf8f4" />
     <link rel="icon" href="/mark.svg" type="image/svg+xml" />
@@ -26,8 +26,10 @@
         <button type="button" id="workspace-name" aria-haspopup="menu" aria-expanded="false" aria-controls="map-menu" disabled><span id="workspace-name-text">Loading data…</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
         <input id="workspace-name-input" aria-label="Map name" maxlength="120" autocomplete="off" hidden />
         <div id="map-menu" class="map-menu" role="menu" aria-label="Map" popover>
+          <div id="map-list" role="group" aria-label="Saved maps"></div>
           <button type="button" role="menuitem" id="map-rename"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/></svg>Rename</button>
           <button type="button" role="menuitem" id="map-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New map</button>
+          <button type="button" role="menuitem" id="map-delete" class="danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Delete map…</button>
           <div class="menu-sep" role="separator"></div>
           <button type="button" role="menuitem" id="open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/></svg>Open map file…</button>
           <button type="button" role="menuitem" id="export" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>Export map file</button>
@@ -89,9 +91,11 @@
         </div>
         <div class="panel-foot" id="panel-foot">
           <button type="button" id="add-data" class="add-data" aria-expanded="false" aria-controls="add-data-panel" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add data</button>
-          <span class="map-summary"><span id="count" title="Records on the map / all records"></span> records</span>
+          <button type="button" id="add-folder" class="add-data"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5Z"/><path d="M12 11v5M9.5 13.5h5"/></svg>New folder</button>
+          <span class="map-summary"><span id="count" title="Records on the map / all records"></span><span class="map-summary-word"> records</span></span>
         </div>
       </aside>
+      <div id="explorer-resize" role="separator" aria-orientation="vertical" aria-controls="explorer" aria-label="Panel width" tabindex="0" title="Drag to resize · double-click to reset"></div>
       <section id="canvas" aria-label="Interactive map">
         <div id="map"></div>
         <p id="map-loading" role="status">Loading map…</p>
@@ -123,8 +127,7 @@
           <h2 id="detail-title"></h2>
           <div id="fields"></div>
         </aside>
-        <aside id="assistant" class="bottom-sheet shell-panel" aria-labelledby="assistant-title" hidden>
-          <button type="button" class="bottom-sheet-handle"></button>
+        <aside id="assistant" class="shell-panel" aria-labelledby="assistant-title" hidden>
           <div class="assistant-head">
             <div>
               <h2 id="assistant-title">Assistant</h2>

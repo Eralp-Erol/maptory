@@ -56,8 +56,10 @@ const search = page => page.locator("#search");
 const kind = page => page.getByRole("combobox", { name: "Kind", exact: true });
 const count = page => page.locator("#count");
 const shape = (page, source, id) => page.locator(`#map [data-key='${JSON.stringify([source, id])}']`);
-// Opens a source's only layer, where its filters and related-record groups are.
+// Opens a source's only layer, where its filters and related-record groups are; others close first, so the
+// filters on screen are this source's.
 const choose = async (page, title) => {
+  await page.locator("#collapse-all").click();
   await openSource(page, title);
   await openLayer(page, "Points");
 };
@@ -163,13 +165,14 @@ test("selects the rendered record from the correct source with colliding IDs and
   // The picked record's source and layer open in the list.
   await search(page).fill("");
   await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".layer-open", { hasText: "Points" })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".source-item", { hasText: "Alpha" }).locator(".layer-open", { hasText: "Points" })).toHaveAttribute("aria-expanded", "true");
 
   await only("Beta", "Cedar");
   await clickCentered("Beta Cedar", "Deniz");
   await search(page).fill("");
+  // The picked record's source opens too; the one opened before stays open.
   await expect(page.locator(".source-expand", { hasText: "Beta" })).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".source-expand", { hasText: "Alpha" })).toHaveAttribute("aria-expanded", "true");
   await only("Alpha", "Cedar");
   await clickCentered("Alpha Cedar", "Ada");
 });

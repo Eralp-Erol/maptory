@@ -29,10 +29,15 @@ test("the map name opens the map menu; Undo and the theme are map tools", async 
   const menu = page.locator("#map-menu");
   await expect(menu).toBeVisible();
   await expect(name).toHaveAttribute("aria-expanded", "true");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "New map", "Open map file…", "Export map file", "Layer proposal file…"]);
-  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "New map", "Delete map…", "Open map file…", "Export map file", "Layer proposal file…"]);
+  // The open map leads the menu, checked, and has the focus.
+  const open = menu.getByRole("menuitemradio", { checked: true });
+  await expect(open).toContainText("open");
+  await expect(open).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "New map" })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
   await expect(menu.getByRole("menuitem", { name: "Layer proposal file…" })).toBeFocused();
@@ -108,9 +113,10 @@ test("Open map file and Export map file live in the map menu", async ({ page }) 
   const download = page.waitForEvent("download");
   await mapMenu(page, "Export map file");
   expect((await download).suggestedFilename()).toMatch(/\.maptory\.json$/);
+  // The open map is kept in the map menu, so the file chooser opens without asking.
+  const chooser = page.waitForEvent("filechooser");
   await mapMenu(page, "Open map file…");
-  await expect(page.locator("#open-confirm")).toBeVisible();
-  await page.locator("#open-cancel").click();
+  await chooser;
   await expect(page.locator("#open-confirm")).toBeHidden();
 });
 

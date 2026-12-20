@@ -13,7 +13,7 @@ test("keeps shell controls over a full-viewport map and restores focus after pan
   const dock = await nav.boundingBox();
   expect(dock.x + dock.width).toBe(1188);
   expect(dock.y + dock.height).toBeLessThan(800);
-  expect((await explorer.boundingBox()).width).toBe(304);
+  expect((await explorer.boundingBox()).width).toBe(320);
   await expect(explorer).toHaveCSS("backdrop-filter", "none");
   await expect(explorer).toHaveCSS("border-top-width", "0px");
 

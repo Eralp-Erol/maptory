@@ -28,7 +28,7 @@ const packageFile = title => ({
 function snapshot(page, replacement) {
   return page.evaluate(async replacement => {
     const db = await new Promise((resolve, reject) => {
-      const open = indexedDB.open("maptory", 1);
+      const open = indexedDB.open("maptory");
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
@@ -207,7 +207,14 @@ test("keeps the previous snapshot on failed writes and retries the in-memory wor
   const saved = await snapshot(page);
   await page.evaluate(() => { window.failWorkspaceWrite = true; });
 
-  await importPackage(page, "Unsaved");
+  // Another map can't be opened while nothing can be written: the open map stays, and the notice says why.
+  await importPackage(page, "Other");
+  await expect(page.locator("#storage-message")).toContainText("That map could not be opened, because this browser could not save just now.");
+  await expect(title(page)).toHaveText("Saved");
+
+  await mapMenu(page, "Rename");
+  await page.getByRole("textbox", { name: "Map name" }).fill("Unsaved");
+  await page.getByRole("textbox", { name: "Map name" }).press("Enter");
   await expect(title(page)).toHaveText("Unsaved");
   await expect(page.locator("#storage-message")).toContainText("could not be saved");
   expect(await snapshot(page)).toEqual(saved);

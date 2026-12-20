@@ -162,6 +162,97 @@
         "With no map file, web search copies the page list into a table without coordinates, and the assistant finds locations in OpenStreetMap in batches",
         "Done 2026-12-20: tests/kml.test.js, tests/web-table.test.js, geocode_rows and download tests; checked live on the worthajourney.com doner ranking"
       ]
+    },
+    {
+      "id": "UI-06",
+      "status": "done",
+      "title": "Layers panel: folder tree, drag into folders, duplicate, several open, resizable panel",
+      "dependsOn": [
+        "UI-05"
+      ],
+      "read": [
+        "src/workspace.js",
+        "src/layer-panel.js",
+        "src/main.js"
+      ],
+      "browser": [
+        "tests/browser/folders.spec.js",
+        "tests/browser/layer-panel.spec.js"
+      ],
+      "acceptance": [
+        "Sources and folders drag into folders and subfolders; a folder never goes inside itself",
+        "New folder button; Duplicate in the source menu; several sources and layers open at once",
+        "The panel resizes by its edge and keeps the width; the Layers button lines up with the zoom buttons",
+        "UI-05 files open unchanged; npm run agent:verify -- full passes"
+      ]
+    },
+    {
+      "id": "UI-07",
+      "status": "done",
+      "title": "Phone assistant: full-screen sheet above the keyboard, scrollable thread",
+      "dependsOn": [
+        "UI-06"
+      ],
+      "read": [
+        "src/assistant.js",
+        "src/style.css",
+        "src/shell.css",
+        "index.html"
+      ],
+      "browser": [
+        "tests/browser/assistant.spec.js"
+      ],
+      "acceptance": [
+        "On a phone the open assistant fills the visible screen, above the keyboard when it is up, and the dock hides",
+        "The thread scrolls and shows the latest message; the message box does not zoom the page on iOS",
+        "Checked in the iOS Simulator; npm run agent:verify -- full passes"
+      ]
+    },
+    {
+      "id": "UI-08",
+      "status": "done",
+      "title": "Place card: rank, rating, chips, picture, description, address and links by what the record has",
+      "dependsOn": [
+        "UI-07"
+      ],
+      "read": [
+        "src/place-card.js",
+        "src/panels.js",
+        "src/kml.js",
+        "src/web-table.js",
+        "src/assistant-prompt.js"
+      ],
+      "browser": [
+        "tests/browser/place-card.spec.js"
+      ],
+      "acceptance": [
+        "A ranked place shows its badge, rating, category, picture, description, address and links; a station stays short",
+        "Links are http(s), tel: and mailto: only; pictures are http(s), lazy and without a referrer",
+        "KML descriptions keep their first picture; npm run agent:verify -- full passes"
+      ]
+    },
+    {
+      "id": "UI-09",
+      "status": "done",
+      "title": "Saved maps: several maps in the map menu, New map keeps the old one, Delete map asks first",
+      "dependsOn": [
+        "UI-08"
+      ],
+      "read": [
+        "src/workspace-storage.js",
+        "src/main.js",
+        "index.html"
+      ],
+      "browser": [
+        "tests/browser/saved-maps.spec.js",
+        "tests/browser/persistence.spec.js"
+      ],
+      "acceptance": [
+        "The map menu lists saved maps; choosing one saves the open map and opens it",
+        "New map keeps the old map; Delete map asks first; a version 1 copy opens unchanged",
+        "Switching clears Undo and starts a new assistant conversation; npm run agent:verify -- full passes",
+        "Open map file opens a new map and keeps the old one; holding a drag over a closed folder opens it"
+      ]
     }
   ]
 }

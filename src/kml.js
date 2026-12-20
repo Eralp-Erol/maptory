@@ -1,5 +1,6 @@
 // KML (Google Earth, Google My Maps and many map sites) to a GeoJSON FeatureCollection. Each placemark becomes a
-// feature with its name, its description as plain text, the folders it sits in and its ExtendedData fields.
+// feature with its name, its description as plain text (and its first picture as `image`), the folders it sits
+// in and its ExtendedData fields.
 // Points, lines, polygons (with holes), MultiGeometry and gx:Track are read; altitude is dropped. A placemark
 // without a readable location is kept in metadata.unmappedPlacemarks, never placed somewhere made up.
 import { child, decodeEntities, elements, parseXml, textOf } from "./xml.js";
@@ -13,6 +14,16 @@ export function plainText(html) {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+// The first picture in a description, kept as an http(s) address for the place card; never anything else.
+export function firstImage(html) {
+  const match = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(String(html));
+  if (!match) return null;
+  try {
+    const url = new URL(decodeEntities(match[1] ?? match[2] ?? match[3]).trim());
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch { return null; }
 }
 
 function positions(node) {
@@ -96,11 +107,14 @@ export function kmlToGeoJSON(text) {
         const properties = {};
         const name = textOf(child(item, "name")).trim();
         if (name) properties.name = name;
-        const description = plainText(textOf(child(item, "description")));
+        const html = textOf(child(item, "description"));
+        const description = plainText(html);
         if (description) properties.description = description;
         if (folders.length) properties.folder = folders.join(" / ");
         for (const [field, value] of Object.entries(extended(item)))
           properties[RESERVED.has(field) ? "data " + field : field] = value;
+        const image = firstImage(html);
+        if (image && properties.image === undefined) properties.image = image;
         let id = item.attrs.id?.trim() || "placemark-" + count;
         while (used.has(id)) id += "-" + count;
         used.add(id);

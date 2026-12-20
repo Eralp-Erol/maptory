@@ -44,9 +44,28 @@ Reviewed by the maintainer and merged to main on 2026-12-19. Layer folders follo
 ## Done: UI-05, layer folders
 
 Done on 2026-12-20; reviewed by the maintainer's go-ahead to finish and push.
-- `project.folders` (optional `{ id, title, collapsed? }`) and `source.folder`, checked in `checkWorkspace`; old files open unchanged. Model in `src/workspace.js`: `listEntries`, `addFolder`, `moveToFolder`, `moveFolder`, `renameFolder`, `setFolderCollapsed`, `removeFolder` (ungroup); a folder's sources are always drawn next to each other, and an empty folder goes away.
+- `project.folders` (`{ id, title, collapsed? }`); replaced by the UI-06 tree.
 - Layers panel: a folder row (grip, chevron, name, source count, one eye for all, ⋯ menu: Zoom to, Collapse, Move up/down, Rename, Ungroup). A source's menu has Move to <folder>, New folder… and Take out of <folder>; Move up/down stay inside its folder. Changes have Undo; collapsing is saved but has none.
 - Tests: `tests/folders.test.js`, `tests/browser/folders.spec.js`.
+
+## Done: UI-09, saved maps
+
+Done on 2026-12-20. IndexedDB version 2 (`src/workspace-storage.js`): the open map stays in `workspace/current` (now with `mapId`; old copies get one), other maps live in `maps` (summaries for the menu) and `map-data`; `openMap(db, id|null, keep)` moves maps in one transaction, `deleteMap`, `listMaps`. The map menu (`#map-list`, `renderMapList` in `main.js`) lists the open map (checked) and saved ones; switching saves the open map (an empty one is dropped), clears Undo and calls `assistant.reset()`. "New map" keeps the old map; "Delete map…" confirms and opens the next saved map or an empty one. "Open map file…" also opens the file as a new map (`openFile` → `switchMap(null)`); only when storage can't be read does it replace the map behind `#open-confirm` and Undo. While dragging, holding over a closed folder for 600 ms opens it (`openForDrop` in `layer-panel.js`); it stays open only if the drop lands inside (`actions.openFolder`). Tests: `tests/browser/saved-maps.spec.js` (switch, reload, delete, version 1 upgrade).
+
+## Done: UI-08, place card
+
+Done on 2026-12-20. `src/place-card.js` (`placeCard`, pure) recognises fields by name and value: rank (field or "N° 12 …" in the name), rating with scale and reviews, category chips (the layer's colour field first, in its colour), image (http(s) only), description (clamped with More), address parts joined, hours, price, links (http(s), `tel:`, `mailto:`, OpenStreetMap for points); a field that repeats the layer name is dropped; the rest is a list (first 6, then "More details"). `details()` in `src/panels.js` renders it. KML keeps the first `<img src>` as `image` (`firstImage`); a web table's image column keeps web addresses only; the web search prompt keeps photo, website, rating and description columns. The phone detail handle no longer covers the title. Tests: `tests/place-card.test.js`, `tests/browser/place-card.spec.js`.
+
+## Done: UI-07, phone assistant
+
+Done on 2026-12-20. On phones (≤700 px) the assistant is a fixed full-screen sheet, no longer a draggable bottom sheet: `--vvh`/`--vvtop` from `visualViewport` (in `src/assistant.js`) size it to what is visible above the keyboard; `keyboard-open` (visible height well below the tallest seen) hides the privacy note while typing; the dock hides while it is open; the message box is 16px so iOS does not zoom; viewport meta has `interactive-widget=resizes-content`. Checked in the iOS Simulator (Safari, real keyboard, a streamed reply, scroll by finger) and in `tests/browser/assistant.spec.js` with a keyboard-sized height.
+
+## Done: UI-06, Layers panel tree
+
+Done on 2026-12-20, from the maintainer's list after using UI-05.
+- `project.tree` (nested `{ source }` / `{ folder, children }`) orders the list and, through `drawInOrder`, the drawing. Empty folders and subfolders (6 deep) are allowed; UI-05 files are read into a tree (`legacyTree`), `source.folder` is gone. Model: `treeOf`/`listEntries`, `moveNode`, `parentOf`, `folderSources`, `folderList`, `duplicateSource`, `addFolder(…, parentId)`, `removeFolder` (children take its place).
+- Panel: drag anywhere in the tree (`dragItem`: before/after a row, middle of a folder = into it, own subtree excluded); "New folder" button in the footer; New subfolder and indented Move to in the menus; Duplicate; `ui.openSources`/`ui.openLayers` are sets; resize handle `#explorer-resize` (280–640 px, `localStorage` `maptory.panelWidth`, default 320); the Layers button lines up with the zoom buttons.
+- Tests: `tests/folders.test.js`, `tests/browser/folders.spec.js` (drag into folders, subfolders, duplicate, resize, alignment).
 
 ## Done: AS-11, a page link becomes a map
 

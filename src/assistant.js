@@ -773,6 +773,27 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
   const openId = sessionStorage.getItem(CONVERSATION_KEY);
   if (openId) restoring = getConversation(openId).then(past => { if (past && !conversation) show(past); }).catch(() => {});
 
+  // On a phone the open assistant fills the visible part of the screen: the part above the keyboard when it is
+  // up. The visual viewport says how much that is; the thread keeps its latest message in view as it shrinks.
+  const viewport = window.visualViewport;
+  if (viewport) {
+    const root = document.documentElement;
+    // The keyboard is up when the visible height is well below the tallest seen at this width (browsers differ
+    // on whether the window itself shrinks with it).
+    let tallest = 0, width = 0;
+    const fit = () => {
+      if (viewport.width !== width) { width = viewport.width; tallest = 0; }
+      tallest = Math.max(tallest, viewport.height);
+      root.style.setProperty("--vvh", Math.round(viewport.height) + "px");
+      root.style.setProperty("--vvtop", Math.round(viewport.offsetTop) + "px");
+      root.classList.toggle("keyboard-open", tallest - viewport.height > 120);
+      if (!panel.hidden && document.activeElement === input) log.scrollTop = log.scrollHeight;
+    };
+    viewport.addEventListener("resize", fit);
+    viewport.addEventListener("scroll", fit);
+    fit();
+  }
+
   function open() {
     restoring?.then(() => renderStarters());
     panel.hidden = false;
@@ -868,5 +889,10 @@ export function initAssistant({ context, applyView, reviewProposal, reviewMappin
       close();
     }
   });
-  return { hide };
+  // Another map was opened: its conversation starts fresh, since the old one is about a different map.
+  function reset() {
+    if (!history.hidden) toggleHistory(false);
+    startNew();
+  }
+  return { hide, reset };
 }

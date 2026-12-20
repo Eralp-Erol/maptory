@@ -53,7 +53,7 @@ html.dark {
 /* Floating shell: flat, opaque panels, pills and the dock over a full-viewport map. They are told apart from
    the map by one shared shadow, not by outlines or blur. */
 :root {
-  --shell-panel-width: 304px;
+  --shell-panel-width: 320px;
   --shell-panel-radius: 16px;
   --shell-dock-offset: max(16px, env(safe-area-inset-bottom, 0px));
   --shell-top: max(8px, env(safe-area-inset-top, 0px));
@@ -294,7 +294,7 @@ body.explorer-collapsed #explorer { display: none; }
   body:has(#detail:not([hidden])) #map .maplibregl-ctrl-bottom-right { display: none; }
 }
 
-/* AS-01 Assistant: a right-hand floating panel on desktop, a bottom sheet on phones. */
+/* AS-01 Assistant: a right-hand floating panel on desktop, a full-screen sheet on phones. */
 #assistant {
   position: absolute;
   z-index: 16;
@@ -311,16 +311,7 @@ body.explorer-collapsed #explorer { display: none; }
 body.assisting #detail { right: calc(min(360px, 100% - 24px) + 24px); }
 body.assisting #map .maplibregl-ctrl-top-right { right: calc(min(360px, 100% - 24px) + 12px); }
 @media (max-width: 700px) {
-  #assistant {
-    top: auto;
-    left: 8px;
-    right: 8px;
-    bottom: var(--shell-rail-offset);
-    width: auto;
-    height: min(62dvh, calc(100dvh - var(--shell-rail-offset) - 96px));
-    padding-top: 10px;
-  }
-  #assistant .bottom-sheet-handle { display: block; }
+  #assistant { left: 8px; right: 8px; width: auto; }
   body:has(#detail:not([hidden])) #assistant { display: none; }
   body.assisting #map .maplibregl-ctrl-bottom-left,
   body.assisting #map .maplibregl-ctrl-bottom-right { display: none; }

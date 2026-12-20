@@ -8,7 +8,7 @@ Please report security issues privately through GitHub: open the repository's **
 
 maptory is a local tool. The static build (`npm run build`) is a set of files that runs entirely in the browser. It has no server, no accounts and no telemetry.
 
-- **Imported files are untrusted.** Values are rendered as text, never as HTML. Coordinates are validated. Links are shown only for `http:` and `https:` URLs. Nothing in a file is executed.
+- **Imported files are untrusted.** Values are rendered as text, never as HTML. Coordinates are validated. Links are shown only for `http:`, `https:`, `tel:` and `mailto:` addresses. Nothing in a file is executed. A picture field is shown only from an `http(s)` address, loaded lazily and without a referrer (`src/place-card.js`); showing it fetches it from that site.
 - **Storage is local.** The workspace and assistant history live in the browser's IndexedDB for one origin. Anyone with access to that browser profile can read them.
 - **Network.** The basemap is loaded from OpenFreeMap. Apart from the optional assistant, maptory makes no other requests.
 

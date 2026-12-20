@@ -19,35 +19,29 @@ const workspaceFile = () => ({
   })),
 });
 
-test("opening a map file asks first, can export, and is undoable", async ({ page }) => {
+test("opening a map file opens it as a new map and keeps the previous one in the map menu", async ({ page }) => {
   await page.route("https://tiles.openfreemap.org/**", r => r.abort());
   await page.goto("/");
   await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
-  await mapMenu(page, "Open map file…");
-  const confirm = page.locator("#open-confirm");
-  await expect(confirm).toBeVisible();
-  const download = page.waitForEvent("download");
-  await page.locator("#open-export").click();
-  expect((await download).suggestedFilename()).toBe("sample-rail.maptory.json");
-  await page.locator("#open-cancel").click();
-  await expect(confirm).toBeHidden();
-  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
 
-  await mapMenu(page, "Open map file…");
   const chooser = page.waitForEvent("filechooser");
-  await page.locator("#open-replace").click();
+  await mapMenu(page, "Open map file…");
+  await expect(page.locator("#open-confirm")).toBeHidden();
   await (await chooser).setFiles(workspaceFile());
   await expect(page.locator("#workspace-name")).toHaveText("Untitled map");
   await expect(page.locator(".source-name")).toHaveText(["South", "North"]);
   await expect(page.locator("#count-all")).toHaveText("2");
   await expect(page.locator("#search")).toHaveAttribute("placeholder", "Search layers and records");
+  await expect(page.locator("#notice")).toContainText("Opened Untitled map as a new map. Sample rail systems is saved in the map menu.");
+  // Undo belongs to the map it was made in.
+  await expect(page.locator("#undo-studio")).toBeDisabled();
 
   const pair = page.waitForEvent("download");
   await mapMenu(page, "Export map file");
   expect((await pair).suggestedFilename()).toMatch(/^maptory-map-\d{4}-\d{2}-\d{2}\.maptory\.json$/);
 
-  await expect(page.locator("#undo-studio")).toBeEnabled();
-  await page.locator("#undo-studio").click();
+  await page.locator("#workspace-name").click();
+  await page.locator("#map-list").getByRole("menuitemradio", { name: /Sample rail systems/ }).click();
   await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await expect(page.locator(".source-name")).toHaveText(["Sample rail systems"]);
 

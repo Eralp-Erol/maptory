@@ -1,14 +1,15 @@
 import {
   addSources, workspace, checkWorkspace, layerKey, moveLayer, moveSource, removeSource, renameSource, replaceDataset,
   retitle, sourceOrder, stackedLayers, starterDatasets, workspaceTitle,
-  addFolder, listEntries, moveFolder, moveToFolder, removeFolder, renameFolder, setFolderCollapsed,
+  addFolder, duplicateSource, folderList, folderSources, listEntries, moveFolder, moveNode, moveToFolder, parentOf,
+  removeFolder, renameFolder, setFolderCollapsed,
 } from "./workspace.js";
 import { paletteColor } from "./palette.js";
 import { bottomSheet } from "./sheet.js";
 import { withoutEstimates } from "./repair.js";
 import { initEditor } from "./editor.js";
 import { initAssistant } from "./assistant.js";
-import { openWorkspaceStorage, restoreWorkspace, storeWorkspace } from "./workspace-storage.js";
+import { deleteMap, listMaps, newMapId, openMap, openWorkspaceStorage, restoreWorkspace, storeWorkspace } from "./workspace-storage.js";
 import "./style.css";
 import { select, symbolColor } from "./query.js";
 import { FallbackMap } from "./fallback-map.js";
@@ -25,7 +26,7 @@ const rendered = new Map();
 let project, active, mapLayers, selected, viewer, loadNumber = 0, returnFocus;
 // One search runs across every source. The list shows one open source and one open layer at a time.
 let searchText = "";
-const ui = { openSource: null, openLayer: null, view: "all", renaming: null, renamingFolder: null, adding: false };
+const ui = { openSources: new Set(), openLayers: new Set(), view: "all", renaming: null, renamingFolder: null, adding: false };
 // Search groups opened beyond their first rows, by layer key.
 const more = new Map();
 // "Show only this": the visibility of every source from before, for "Show all again".
@@ -64,7 +65,7 @@ function transientNotice(text, action) {
     message("notice", baseNotice);
   }, action ? 8000 : 4000);
 }
-let storage, storageReadFailed = false, saveNumber = 0;
+let storage, storageReadFailed = false, saveNumber = 0, mapId = null;
 
 function storageError(text) {
   $("storage-recovery").hidden = false;
@@ -81,7 +82,7 @@ async function saveWorkspace() {
     return;
   }
   try {
-    await storeWorkspace(storage, project, active?.id ?? null);
+    await storeWorkspace(storage, project, active?.id ?? null, mapId ??= newMapId());
     if (attempt === saveNumber) $("storage-recovery").hidden = true;
   } catch {
     if (attempt === saveNumber)
@@ -147,11 +148,10 @@ const sheets = {
     },
   }),
   detail: bottomSheet($("detail"), sheetHandle("detail"), { name: "Details", compact: compactExplorer, close: () => closeDetail(true) }),
-  assistant: bottomSheet($("assistant"), sheetHandle("assistant"), { name: "Assistant", compact: compactExplorer, close: () => $("assistant-close").click() }),
 };
+// On a phone the assistant fills the screen, so the other sheets close when it opens.
 new MutationObserver(() => {
   if ($("assistant").hidden || !compactExplorer.matches) return;
-  sheets.assistant.open();
   if (explorerIsOpen()) explore(false);
   closeDetail();
 }).observe($("assistant"), { attributes: true, attributeFilter: ["hidden"] });
@@ -344,7 +344,10 @@ function applyProject(next) {
   project = next;
   styleBase = null;
   active = next.sources.find(item => item.id === active?.id) ?? next.sources[0];
-  if (!next.sources.some(source => source.id === ui.openSource)) ui.openSource = ui.openLayer = null;
+  // Sources and layers stay open across changes; those that are gone close.
+  const ids = new Set(next.sources.map(source => source.id));
+  for (const id of ui.openSources) if (!ids.has(id)) ui.openSources.delete(id);
+  for (const key of ui.openLayers) if (!ids.has(JSON.parse(key)[0])) ui.openLayers.delete(key);
   if (ui.renaming && !next.sources.some(source => source.id === ui.renaming)) ui.renaming = null;
   if (ui.renamingFolder && !next.folders?.some(folder => folder.id === ui.renamingFolder)) ui.renamingFolder = null;
   if (solo && !next.sources.some(source => source.id === solo.sourceId)) solo = null;
@@ -431,26 +434,119 @@ function resetView() {
   $("search").value = "";
   more.clear();
   solo = null;
-  Object.assign(ui, { openSource: null, openLayer: null, view: "all", renaming: null, renamingFolder: null, adding: false });
+  Object.assign(ui, { openSources: new Set(), openLayers: new Set(), view: "all", renaming: null, renamingFolder: null, adding: false });
 }
-function openFile(raw) {
+async function openFile(raw) {
   const next = raw.format === "maptory-workspace" ? checkWorkspace(raw) : workspace([raw]);
   const previous = project?.sources.length ? project : null;
+  // A file opens as a new map: the open one waits in the map menu, as with New map.
+  if (previous && storage && !storageReadFailed) {
+    const result = await switchMap(null);
+    if (!result) return;
+    commitProject(next, { fit: true });
+    transientNotice(`Opened ${workspaceTitle(next)} as a new map. ${result.leaving} is saved in the map menu.`);
+    return;
+  }
+  // Without working storage there is only one map: the file replaces it, reversibly through Undo.
   resetView();
   // Replacing a map stays reversible through the same Undo.
   setUndo(previous);
   commitProject(next, { fit: true });
   if (previous) transientNotice("Map opened. Undo brings back the previous map.", undoAction());
 }
-function newMap() {
+// Saved maps: the map menu lists them; opening one saves the open map first, so nothing is lost. Undo and the
+// assistant's conversation belong to one map, so both start fresh.
+async function switchMap(id, { keep = true } = {}) {
+  if (storageReadFailed || !storage) {
+    storageError("The local copy could not be read, so other maps cannot be opened. Export this map first.");
+    return null;
+  }
+  const leaving = workspaceTitle(project);
+  try {
+    // An empty map is not kept as a saved map.
+    // A map that was never saved yet (such as a starting package) gets its id now.
+    const opened = await openMap(storage, id, keep && project.sources.length ? { project, activeSourceId: active?.id ?? null, mapId: mapId ??= newMapId() } : null);
+    mapId = opened.mapId;
+    refreshMaps();
+    closeDetail();
+    resetView();
+    setUndo(null);
+    assistant?.reset();
+    active = opened.project.sources.find(source => source.id === opened.activeSourceId);
+    if (active) ui.openSources.add(active.id);
+    applyProject(opened.project);
+    fitResults();
+    return { opened, leaving };
+  } catch (error) {
+    // A storage failure shows in the storage bar, which stays until it is resolved; a saved map that fails its
+    // checks says what is wrong with it.
+    if (error instanceof DOMException || !error?.message)
+      storageError("That map could not be opened, because this browser could not save just now. The open map stays as it is.");
+    else transientNotice("That map could not be opened: " + error.message);
+    return null;
+  }
+}
+async function newMap() {
   if (!project.sources.length) return;
-  const previous = project;
-  resetView();
-  setUndo(previous);
-  commitProject(workspace([]), { quiet: true });
-  transientNotice("New map. Undo brings back the previous one.", undoAction());
+  const result = await switchMap(null);
+  if (!result) return;
+  transientNotice(`${result.leaving} is saved in the map menu. This is a new, empty map.`);
   explore(true);
 }
+async function deleteCurrentMap() {
+  const title = workspaceTitle(project);
+  if (!window.confirm(`Delete "${title}" from this browser? This cannot be undone. Export it first to keep a copy.`)) return;
+  const [next] = savedMaps;
+  const result = await switchMap(next?.id ?? null, { keep: false });
+  if (!result) return;
+  transientNotice(`Deleted ${title}.` + (next ? ` Opened ${next.title}.` : ""));
+  if (!next) explore(true);
+}
+const ago = time => {
+  const minutes = Math.round((Date.now() - time) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(time).toLocaleDateString("en", { day: "numeric", month: "short", year: new Date(time).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+};
+// The list at the top of the map menu: the open map (checked), then the saved ones, most recent first. Saved maps
+// change only when one is opened, made or deleted, so the list is read then and the menu opens with it at once.
+let savedMaps = [];
+async function refreshMaps() {
+  savedMaps = storage && !storageReadFailed ? await listMaps(storage).catch(() => []) : [];
+  if ($("map-menu").matches(":popover-open")) renderMapList();
+}
+function renderMapList() {
+  const list = $("map-list");
+  const saved = savedMaps;
+  const item = (title, sources, note, current, run) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.setAttribute("role", "menuitemradio");
+    row.setAttribute("aria-checked", String(current));
+    row.className = "map-choice";
+    const name = document.createElement("span");
+    name.className = "map-choice-title";
+    name.textContent = title;
+    const meta = document.createElement("span");
+    meta.className = "map-choice-meta";
+    meta.textContent = `${sources} ${sources === 1 ? "source" : "sources"} · ${note}`;
+    row.append(name, meta);
+    onMenuItem(row, run ?? (() => {}));
+    return row;
+  };
+  list.replaceChildren(item(workspaceTitle(project), project.sources.length, "open", true, null),
+    ...saved.map(map => item(map.title, map.sources, ago(map.updated), false, async () => {
+      const result = await switchMap(map.id);
+      if (result) transientNotice(`Opened ${workspaceTitle(result.opened.project)}. ${result.leaving} is saved in the map menu.`);
+    })));
+  const separator = document.createElement("div");
+  separator.className = "menu-sep";
+  separator.setAttribute("role", "separator");
+  list.append(separator);
+}
+$("map-menu").addEventListener("beforetoggle", event => { if (event.newState === "open") renderMapList(); });
 
 function showWorkspaceName() {
   const name = workspaceTitle(project);
@@ -458,7 +554,7 @@ function showWorkspaceName() {
   $("workspace-name").title = name;
   // Both stay disabled in the page until the first map has loaded.
   $("workspace-name").disabled = $("add-data").disabled = false;
-  $("map-rename").disabled = $("map-new").disabled = $("map-proposal").disabled = !project.sources.length;
+  $("map-rename").disabled = $("map-new").disabled = $("map-proposal").disabled = $("map-delete").disabled = !project.sources.length;
   document.title = project.sources.length ? name + " · maptory" : "maptory";
 }
 
@@ -537,7 +633,7 @@ function showOnly(sourceId) {
   solo = { sourceId, restore };
   setUndo(previous);
   setVisibilities({ ...project, sources: project.sources.map(source => ({ ...source, visible: source.id === sourceId })) });
-  ui.openSource = sourceId;
+  ui.openSources.add(sourceId);
   renderPanel();
 }
 function showAllAgain() {
@@ -635,13 +731,30 @@ function finishRename(sourceId, value, save) {
   }
   document.querySelector(`[data-focus="${CSS.escape("open|" + sourceId)}"]`)?.focus();
 }
-// Folders: a source's index within its part of the list (its folder, or the entries outside folders).
+// Folders: an item's index among its siblings (in its folder, or at the top level).
 function listIndex(id) {
-  const entries = listEntries(project);
-  const folder = entries.find(entry => entry.sources?.some(source => source.id === id));
-  return (folder ? folder.sources : entries).findIndex(item => item.id === id);
+  const find = nodes => {
+    const index = nodes.findIndex(node => node.id === id);
+    if (index >= 0) return index;
+    for (const node of nodes) if (node.children) { const inner = find(node.children); if (inner >= 0) return inner; }
+    return -1;
+  };
+  return find(listEntries(project));
 }
 const folderOf = folderId => project.folders?.find(folder => folder.id === folderId);
+const itemName = id => project.sources.find(source => source.id === id)?.dataset.title ?? folderOf(id)?.title;
+// Where an item ended up among its siblings, said as what it is now drawn above.
+function placeNotice(next, id) {
+  const find = nodes => {
+    const index = nodes.findIndex(node => node.id === id);
+    if (index >= 0) return nodes[index + 1] ?? null;
+    for (const node of nodes) if (node.children) { const found = find(node.children); if (found !== undefined) return found; }
+    return undefined;
+  };
+  const below = find(listEntries(next));
+  const name = node => node.source?.dataset.title ?? node.folder?.title;
+  return below ? `${itemName(id)} is now drawn above ${name(below)}.` : `${itemName(id)} is now drawn at the bottom${parentOf(next, id) ? " of " + parentOf(next, id).title : ""}.`;
+}
 // A folder change with its own Undo and notice; focus goes back to the row it was made from.
 function commitFolderChange(next, text, focus) {
   if (next === project) return renderPanel();
@@ -650,43 +763,67 @@ function commitFolderChange(next, text, focus) {
   transientNotice(text, undoAction());
   if (focus) document.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
 }
-function newFolder(sourceId) {
-  const source = project.sources.find(item => item.id === sourceId);
+// A new folder: holding a source (from its menu), or empty at the top of the list or of a folder.
+function newFolder(sourceId = null, parentId = null) {
   const taken = new Set((project.folders ?? []).map(folder => folder.title));
   let title = "New folder";
   for (let n = 2; taken.has(title); n++) title = `New folder ${n}`;
-  const { project: next, folder } = addFolder(project, title, [sourceId]);
-  setUndo(project);
-  commitProject(next, { quiet: true });
-  transientNotice(`${source.dataset.title} is now in a new folder.`, undoAction());
-  folderActions.renameFolder(folder.id);
+  try {
+    const { project: next, folder } = addFolder(project, title, sourceId ? [sourceId] : [], parentId);
+    setUndo(project);
+    commitProject(next, { quiet: true });
+    transientNotice(sourceId ? `${itemName(sourceId)} is now in a new folder.`
+      : parentId ? `New folder in ${folderOf(parentId).title}.` : "New folder. Drag layers into it.", undoAction());
+    folderActions.renameFolder(folder.id);
+  } catch (error) {
+    transientNotice(error.message);
+  }
 }
 function setFolderVisibility(folderId, visible) {
-  setVisibilities({ ...project, sources: project.sources.map(source => source.folder === folderId ? { ...source, visible } : source) });
+  const inside = new Set(folderSources(project, folderId).map(source => source.id));
+  setVisibilities({ ...project, sources: project.sources.map(source => inside.has(source.id) ? { ...source, visible } : source) });
 }
 const folderActions = {
   newFolder,
   setFolderVisibility,
-  moveToFolder(sourceId, folderId) {
-    const source = project.sources.find(item => item.id === sourceId);
-    const was = folderOf(source.folder);
-    const next = moveToFolder(project, sourceId, folderId);
-    commitFolderChange(next, folderId ? `Moved ${source.dataset.title} to ${folderOf(folderId).title}.`
-      : `Took ${source.dataset.title} out of ${was.title}.`, "open|" + sourceId);
+  folderList,
+  // Drag and drop in the list: into a folder (null: the top level) at an index among what is there.
+  moveNode(id, parentId, index) {
+    const was = parentOf(project, id);
+    let next;
+    try {
+      next = moveNode(project, id, parentId, index);
+    } catch (error) {
+      return transientNotice(error.message);
+    }
+    const target = parentId && folderOf(parentId);
+    if (target?.collapsed) next = setFolderCollapsed(next, parentId, false);
+    commitFolderChange(next, (target?.id ?? null) === (was?.id ?? null) ? placeNotice(next, id)
+      : target ? `Moved ${itemName(id)} to ${target.title}.` : `Took ${itemName(id)} out of ${was.title}.`, "grip|" + id);
+  },
+  moveToFolder(id, folderId) {
+    const was = parentOf(project, id);
+    const next = moveToFolder(project, id, folderId);
+    commitFolderChange(next, folderId ? `Moved ${itemName(id)} to ${folderOf(folderId).title}.`
+      : `Took ${itemName(id)} out of ${was.title}.`, "open|" + id);
+  },
+  duplicateSource(sourceId) {
+    const { project: next, source } = duplicateSource(project, sourceId);
+    commitFolderChange(next, `Made a copy: ${source.dataset.title}. Drag it into another folder to keep it there too.`, "open|" + source.id);
   },
   collapseFolder(folderId, collapsed) {
     project = setFolderCollapsed(project, folderId, collapsed);
     renderPanel();
     saveWorkspace();
   },
-  moveFolder: (folderId, step) => folderActions.moveFolderTo(folderId, listEntries(project).findIndex(entry => entry.id === folderId) + step),
+  // A closed folder opened by holding something over it stays open once the drop lands inside it.
+  openFolder(folderId) {
+    project = setFolderCollapsed(project, folderId, false);
+  },
+  moveFolder: (folderId, step) => folderActions.moveFolderTo(folderId, listIndex(folderId) + step),
   moveFolderTo(folderId, index) {
     const next = moveFolder(project, folderId, index);
-    const entries = listEntries(next);
-    const below = entries[entries.findIndex(entry => entry.id === folderId) + 1];
-    const name = entry => entry.source?.dataset.title ?? entry.folder.title;
-    commitFolderChange(next, below ? `${folderOf(folderId).title} is now drawn above ${name(below)}.`
-      : `${folderOf(folderId).title} is now drawn at the bottom.`, "grip|" + folderId);
+    commitFolderChange(next, placeNotice(next, folderId), "grip|" + folderId);
   },
   renameFolder(folderId) {
     ui.renamingFolder = folderId;
@@ -703,12 +840,12 @@ const folderActions = {
   },
   removeFolder(folderId) {
     const title = folderOf(folderId).title;
-    commitFolderChange(removeFolder(project, folderId), `Ungrouped ${title}; its sources stay on the map.`);
+    commitFolderChange(removeFolder(project, folderId), `Ungrouped ${title}; its contents stay on the map.`);
   },
   zoomToFolder(folderId) {
-    const features = project.sources.filter(source => source.folder === folderId).flatMap(source => stateOf(source).selection.result);
+    const features = folderSources(project, folderId).flatMap(source => stateOf(source).selection.result);
     if (!features.length) {
-      transientNotice(`Nothing to show from ${folderOf(folderId).title}: it is hidden or no records match.`);
+      transientNotice(`Nothing to show from ${folderOf(folderId).title}: it is empty, hidden or no records match.`);
       return;
     }
     if (compactExplorer.matches) explore(false);
@@ -731,17 +868,23 @@ const panelActions = {
   palette: paletteColor,
   queryLayers,
   refresh,
-  openSource(sourceId) {
-    ui.openSource = sourceId;
-    if (!sourceId || (ui.openLayer && JSON.parse(ui.openLayer)[0] !== sourceId)) ui.openLayer = null;
-    if (sourceId) active = project.sources.find(source => source.id === sourceId) ?? active;
+  // Several sources and layers can be open at once; the one opened last becomes the active source.
+  openSource(sourceId, open = true) {
+    if (open) {
+      ui.openSources.add(sourceId);
+      active = project.sources.find(source => source.id === sourceId) ?? active;
+    } else {
+      ui.openSources.delete(sourceId);
+      for (const key of ui.openLayers) if (JSON.parse(key)[0] === sourceId) ui.openLayers.delete(key);
+    }
     renderPanel();
   },
-  openLayer(key, { filters = false } = {}) {
-    ui.openLayer = key;
-    if (key) {
-      ui.openSource = JSON.parse(key)[0];
-      active = project.sources.find(source => source.id === ui.openSource) ?? active;
+  openLayer(key, { filters = false, open = true } = {}) {
+    if (!open) ui.openLayers.delete(key);
+    else {
+      ui.openLayers.add(key);
+      ui.openSources.add(JSON.parse(key)[0]);
+      active = project.sources.find(source => source.id === JSON.parse(key)[0]) ?? active;
     }
     renderPanel();
     if (filters) queueMicrotask(() => document.querySelector(".layer-body select, .layer-body #groups input")?.focus());
@@ -770,8 +913,8 @@ const panelActions = {
     $("search").value = "";
     more.clear();
     if (!inView(project.sources.find(source => source.id === sourceId), ui.view, explorers)) ui.view = "all";
-    ui.openSource = sourceId;
-    ui.openLayer = key;
+    ui.openSources.add(sourceId);
+    ui.openLayers.add(key);
     refresh();
     scrollToItem(`.layer-item[data-layer="${CSS.escape(key)}"]`);
     document.querySelector(`[data-focus="${CSS.escape("open|" + key)}"]`)?.focus();
@@ -818,6 +961,7 @@ function finishWorkspaceName(save) {
 $("workspace-name").onclick = () => showMenu($("map-menu"), $("workspace-name"));
 onMenuItem($("map-rename"), editWorkspaceName);
 onMenuItem($("map-new"), newMap);
+onMenuItem($("map-delete"), deleteCurrentMap);
 onMenuItem($("open"), () => requestOpen());
 onMenuItem($("export"), () => exportWorkspace());
 onMenuItem($("map-proposal"), () => editor.openProposalFile());
@@ -834,11 +978,11 @@ function pickMapRecord(key) {
   const layer = resultLayer(hit.source.dataset, hit.feature, queryLayers(hit.source));
   // During a search the results stay; the list shows the record's place once the search is cleared.
   if (!inView(hit.source, ui.view, explorers)) ui.view = "all";
-  ui.openSource = hit.source.id;
-  ui.openLayer = layer ? layerKey(hit.source, layer) : null;
+  ui.openSources.add(hit.source.id);
+  if (layer) ui.openLayers.add(layerKey(hit.source, layer));
   if (!searchText.trim()) {
     renderPanel();
-    if (layer) scrollToItem(`.layer-item[data-layer="${CSS.escape(ui.openLayer)}"]`);
+    if (layer) scrollToItem(`.layer-item[data-layer="${CSS.escape(layerKey(hit.source, layer))}"]`);
   }
   pick(hit.feature, hit.source);
   // Keep the picked record in view beside the details card.
@@ -919,7 +1063,7 @@ function setExplorerState(source, search, facets) {
   state.facets.clear();
   for (const [field, set] of facets) state.facets.set(field, new Set(set));
   active = source;
-  if (!search.trim()) ui.openSource = source.id;
+  if (!search.trim()) ui.openSources.add(source.id);
   refresh();
 }
 function applyAssistantView(view) {
@@ -1027,23 +1171,27 @@ function exampleButton({ title, path }) {
 for (const example of catalog.examples) $("example-maps").append(exampleButton(example));
 
 function requestOpen() {
-  if (!project?.sources.length) {
-    $("file").click();
+  // Only when the local copy can't be read does a file replace the map, so only then is there anything to confirm.
+  if (project?.sources.length && (storageReadFailed || !storage)) {
+    $("open-confirm").showModal();
     return;
   }
-  $("open-confirm").showModal();
+  chooseFile();
+}
+function chooseFile() {
+  // Opening a file changes the map, so a review in progress is closed first.
+  if ($("studio").open) {
+    $("studio-x").click();
+    if ($("studio").open) return;
+  }
+  $("file").click();
 }
 $("empty-open").onclick = requestOpen;
 $("open-cancel").onclick = () => $("open-confirm").close();
 $("open-export").onclick = () => exportWorkspace();
 $("open-replace").onclick = () => {
   $("open-confirm").close();
-  // Opening a file replaces the map, so a review in progress is closed first.
-  if ($("studio").open) {
-    $("studio-x").click();
-    if ($("studio").open) return;
-  }
-  $("file").click();
+  chooseFile();
 };
 $("file").onchange = async (event) => {
   const file = event.target.files[0];
@@ -1059,7 +1207,7 @@ $("file").onchange = async (event) => {
     } catch {
       throw Error(`${file.name} isn't a valid maptory or GeoJSON file. Tables (CSV) are added with Add data.`);
     }
-    if (n === loadNumber) openFile(raw);
+    if (n === loadNumber) await openFile(raw);
   } catch (e) {
     if (n === loadNumber) message("error", e.message);
   }
@@ -1106,7 +1254,8 @@ for (const button of document.querySelectorAll(".list-view"))
     renderPanel();
   };
 $("collapse-all").onclick = () => {
-  ui.openSource = ui.openLayer = null;
+  ui.openSources.clear();
+  ui.openLayers.clear();
   renderPanel();
 };
 $("clear-filters").onclick = () => {
@@ -1116,6 +1265,51 @@ $("clear-filters").onclick = () => {
   $("search").focus();
 };
 $("show-all-again").onclick = showAllAgain;
+$("add-folder").onclick = () => newFolder();
+// The Layers panel can be made wider or narrower on desktop; the width is remembered on this device.
+{
+  const handle = $("explorer-resize"), panel = $("explorer"), KEY = "maptory.panelWidth", DEFAULT = 320, MIN = 280;
+  const max = () => Math.max(MIN, Math.min(640, Math.round(innerWidth * 0.6)));
+  const setWidth = (width, save = true) => {
+    const value = Math.round(Math.max(MIN, Math.min(max(), width)));
+    document.documentElement.style.setProperty("--shell-panel-width", value + "px");
+    handle.setAttribute("aria-valuenow", String(value));
+    handle.setAttribute("aria-valuemin", String(MIN));
+    handle.setAttribute("aria-valuemax", String(max()));
+    if (save) localStorage.setItem(KEY, String(value));
+  };
+  setWidth(Number(localStorage.getItem(KEY)) || DEFAULT, false);
+  const place = () => {
+    const box = panel.getBoundingClientRect();
+    handle.hidden = !box.width || compactExplorer.matches;
+    handle.style.top = box.top + "px";
+    handle.style.left = box.right - 5 + "px";
+    handle.style.height = box.height + "px";
+  };
+  place();
+  new ResizeObserver(place).observe(panel);
+  new MutationObserver(place).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  addEventListener("resize", place);
+  handle.onpointerdown = event => {
+    if (event.button !== 0) return;
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("active");
+    const left = panel.getBoundingClientRect().left;
+    handle.onpointermove = move => setWidth(move.clientX - left);
+    handle.onpointerup = handle.onpointercancel = () => {
+      handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+      handle.classList.remove("active");
+    };
+  };
+  handle.ondblclick = () => setWidth(DEFAULT);
+  handle.onkeydown = event => {
+    const now = Number(handle.getAttribute("aria-valuenow"));
+    const next = { ArrowLeft: now - 16, ArrowRight: now + 16, Home: MIN, End: max() }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    setWidth(next);
+  };
+}
 $("add-data").onclick = () => {
   ui.adding = !ui.adding;
   renderPanel();
@@ -1169,9 +1363,11 @@ async function start() {
       return;
     }
     if (saved) {
+      mapId = saved.mapId;
+      refreshMaps();
       active = saved.project.sources.find(item => item.id === saved.activeSourceId);
       // The source you were working in opens again in the list.
-      if (active) ui.openSource = active.id;
+      if (active) ui.openSources.add(active.id);
       applyProject(saved.project);
       fitResults();
       return;

@@ -42,6 +42,7 @@ The demos span several continents and kinds of data. They are built by `tools/bu
 ## Your data stays local
 
 - Files you open are parsed in the browser. The workspace is saved in IndexedDB for that browser profile and address. Use **Export** to keep a backup or to move it elsewhere.
+- **Several maps.** The map name at the top opens the map menu, which lists your saved maps with their number of sources and last edit. Choosing one saves the open map and opens the other; **New map** and **Open map file…** keep the current map in the list and start a new one; **Delete map…** asks first and removes only the open map. Undo and the assistant's conversation start fresh with each map.
 - The only network traffic is the basemap. Tiles, fonts and sprites come from [OpenFreeMap](https://openfreemap.org), which serves OpenStreetMap data. If the basemap is unavailable, your data is still drawn.
 - The Satellite and Hybrid basemaps (the map button under the zoom controls) load [Sentinel-2 cloudless 2025](https://s2maps.eu) imagery by EOX IT Services GmbH, which contains modified Copernicus Sentinel data. EOX allows non-commercial use with this credit; a commercial deployment needs an EOX licence. When either is on, the area you view is requested from EOX.
 - The optional assistant (below) is the one feature that sends data to an outside service, and only when you use it.
@@ -50,7 +51,10 @@ The demos span several continents and kinds of data. They are built by `tools/bu
 
 - **Open and export.** **Open** replaces the workspace with a `.maptory.json` file. maptory asks first and offers to export the current one, and **Undo** brings it back. **Export** saves the whole workspace.
 - **Several sources.** Each source keeps its own search, filters and view. The map shows all of them. **Layers** toggles sources, layers and groups. **Show all** fits every visible result.
-- **Folders.** A source's ⋯ menu puts it in a new or existing folder. A folder collapses, hides and moves with all its sources, and its own menu renames or ungroups it (the sources stay). Folders are saved with the map and in exported files.
+- **Folders.** "New folder" at the foot of the Layers panel makes an empty folder. Drag a source or a folder by its grip onto a folder to put it inside, or between rows to place it; folders hold subfolders, up to six deep. The ⋯ menus do the same (Move to, New folder…, New subfolder, Take out, Move up and down). A folder collapses, hides and moves with everything in it, and Ungroup leaves its contents in its place. Folders are saved with the map and in exported files.
+- **Place card.** Clicking a record opens a card laid out by what the record has: a rank badge, rating, categories, a picture, the description, the address, opening hours and links (website, phone, email, OpenStreetMap), then the other fields. A metro station shows just its name, lines and a few rows. A picture comes from an image field (or the first picture in a KML description) and is fetched from that site when the card opens. Web search keeps a page's photo, website and rating columns when it copies a list.
+- **Duplicate.** A source's ⋯ menu makes a copy with its own visibility, style and filters, so the same data can sit in several folders. Each copy stores the data again.
+- **Panel.** Several sources, layers and folders can be open at once. Drag the panel's right edge to make it wider (280 px up to 640 px; double-click resets it, arrow keys step it).
 - **Studio** adds and removes sources, sets draw order, styles, groups and detail fields, and reviews proposals. Nothing changes until **Apply**, and **Undo** reverses it. Original files are never modified.
 - **Tables.** CSV files and JSON record arrays go through a mapping review. You choose the title, latitude and longitude columns, and see how many rows map, which are blank and which are invalid. Every original row is kept, mapped or not.
 - **Google Maps saved lists.** CSVs from Google Takeout's *Saved* export can become one source with a layer per list. Places are joined only by explicit Google identifiers, never by name.
@@ -102,6 +106,8 @@ The assistant needs the development server on your computer, but your phone or t
 2. On the computer, run `npm run serve:tailnet` (port 5180), then publish it to your tailnet: `tailscale serve --bg --https=8443 http://127.0.0.1:5180`.
 3. On the phone, open `https://<computer>.<tailnet>.ts.net:8443`. In Safari choose **Share › Add to Home Screen** to open maptory like an app.
 
+On a phone the assistant opens full screen and fits above the keyboard while you type, with the conversation scrolling above the message box; × closes it.
+
 In this mode the dev server accepts only this computer's own tailnet name as a host, and the assistant answers only requests that Tailscale Serve marks as coming from the computer owner's own Tailscale login. Other people on a shared tailnet can see the map but not the assistant. **Never use Tailscale Funnel**: it would put the page, and Claude Code signed in with your account, on the public internet. Turn it off with `tailscale serve --https=8443 off`.
 
 To keep it running, serve a separate worktree detached at `main` with a login item (for example a launchd agent running `npm run serve:tailnet`). `tools/local-serve-sync.sh` moves that worktree to `main`'s latest commit; run it every few minutes, so the phone always gets what is on `main` and never a branch you are working on. Data on the phone stays in the phone's browser; it is a separate copy from the one on your computer.
@@ -121,7 +127,7 @@ A package includes `format: "maptory"`, `version: 1`, a stable `id`, a display `
 | `records`            | Named tables of records keyed by ID. Every reference declared by a join must resolve within the file.                                                                                                                                                                                                       |
 | `source`, `metadata` | Optional attribution with a title and HTTP(S) URL. Additional provenance, source tables and extension metadata travel with the file.                                                                                                                                                                        |
 
-A whole map is saved as `format: "maptory-workspace"`, `version: 1`, with `sources[]` (each an `id` and its package as `dataset`, plus optional `visible` and `folder`), `groups[]` and `revision`. Optional fields: a `title`, a `layerOrder` of layer keys, and `folders[]` of `{ id, title, collapsed? }`; every `folder` named on a source must be listed there. Files without the optional fields open unchanged.
+A whole map is saved as `format: "maptory-workspace"`, `version: 1`, with `sources[]` (each an `id` and its package as `dataset`, plus optional `visible`), `groups[]` and `revision`. Optional fields: a `title`, a `layerOrder` of layer keys, `folders[]` of `{ id, title, collapsed? }` and a `tree` that orders the Layers list: a nested list of `{ "source": id }` and `{ "folder": id, "children": [...] }`, the top drawn first. Files from before the tree (a `folder` named on each source) are read into one. Files without the optional fields open unchanged.
 
 ## Development
 

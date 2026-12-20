@@ -149,19 +149,49 @@ test("replies render as text and bridge errors appear in the conversation", asyn
   await expect(page.locator("#assistant-send")).toBeEnabled();
 });
 
-test("on a phone the assistant is a sheet above the dock", async ({ page }) => {
-  await mockBridge(page);
+test("on a phone the assistant fills the screen, and with the keyboard up the thread still scrolls above the box", async ({ page }) => {
+  const long = "A long answer about the stations. ".repeat(12);
+  await mockBridge(page, { replies: [1, 2, 3, 4].map(() => ({ message: long, actions: [], session: SESSION })) });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
   await page.locator("#assistant-open").click();
   const sheet = await page.locator("#assistant").boundingBox();
-  const dock = await page.locator(".shell-dock").boundingBox();
-  expect(sheet.y + sheet.height).toBeLessThanOrEqual(dock.y);
+  expect(sheet.y).toBeLessThan(60);
+  expect(sheet.y + sheet.height).toBeGreaterThan(780);
   expect(sheet.x).toBeGreaterThanOrEqual(0);
   expect(sheet.x + sheet.width).toBeLessThanOrEqual(390);
+  // The bar with the Assistant button hides while the sheet is open; × closes it.
+  await expect(page.locator(".shell-dock")).toBeHidden();
   await expect(page.locator(".map-panel-actions")).toBeHidden();
-  await expect(page.locator("#assistant-input")).toBeInViewport();
+  await expect(page.locator("#assistant-input")).toHaveCSS("font-size", "16px");
+
+  // A keyboard takes the lower half of the screen: the sheet shrinks to what is left.
+  const input = page.locator("#assistant-input");
+  for (let n = 0; n < 4; n++) {
+    await input.fill("Tell me about the stations " + n);
+    await input.press("Enter");
+    await expect(page.locator(".assistant-msg.claude")).toHaveCount(n + 1);
+  }
+  await input.focus();
+  await page.setViewportSize({ width: 390, height: 420 });
+  await expect.poll(async () => (await page.locator("#assistant").boundingBox()).height).toBeLessThan(420);
+  await expect(input).toBeInViewport();
+  await expect(page.locator(".assistant-head")).toBeInViewport();
+  const log = page.locator("#assistant-log");
+  const sizes = await log.evaluate(node => ({ scroll: node.scrollHeight, client: node.clientHeight, top: node.scrollTop }));
+  expect(sizes.client).toBeGreaterThan(60);
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  // The latest message is in view, and the thread scrolls back to the first one.
+  expect(sizes.top + sizes.client).toBeGreaterThan(sizes.scroll - 4);
+  await log.evaluate(node => { node.scrollTop = 0; });
+  await expect(page.locator(".assistant-msg.user").first()).toBeInViewport();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#assistant-close").click();
+  await expect(page.locator("#assistant")).toBeHidden();
+  await expect(page.locator(".shell-dock")).toBeVisible();
+  await expect(page.locator("#assistant-open")).toBeFocused();
 });
 
 test("a layer proposal waits for Studio review, applies with Apply and is rejected once the workspace changes", async ({ page }) => {

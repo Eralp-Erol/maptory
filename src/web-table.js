@@ -6,6 +6,7 @@ import { tableDataset } from "./table-import.js";
 
 export const MAX_ROWS = 500, MAX_COLUMNS = 12, MAX_CELL = 300;
 const COORDINATE = /^(lat|lng|lon|long|latitude|longitude|coordinates?|x|y|geo|location)$/i;
+const IMAGE = /^(image|photo|picture|thumbnail|img)s?( url)?$/i;
 const webUrl = value => {
   try {
     const url = new URL(String(value));
@@ -25,7 +26,11 @@ export function webTable(item) {
   if (!keep.length) return null;
   const rows = (Array.isArray(item.rows) ? item.rows : []).slice(0, MAX_ROWS)
     .filter(row => Array.isArray(row) && row.length === columns.length)
-    .map(row => keep.map(([, index]) => String(row[index] ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_CELL)))
+    .map(row => keep.map(([column, index]) => {
+      const cell = String(row[index] ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_CELL);
+      // A picture column holds web addresses only; anything else in it is dropped.
+      return IMAGE.test(column) && cell && !webUrl(cell) ? "" : cell;
+    }))
     .filter(row => row.some(Boolean));
   if (!rows.length) return null;
   return {
