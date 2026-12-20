@@ -34,6 +34,7 @@ const STATUS = {
   mcp__maptory__table_rows: "Reading table rows…",
   mcp__maptory__column_profile: "Looking at the columns…",
   mcp__maptory__geocode: "Looking the place up in OpenStreetMap…",
+  mcp__maptory__geocode_rows: "Looking the places up in OpenStreetMap…",
   WebSearch: "Searching the web…",
   WebFetch: "Reading the page…",
 };
@@ -57,7 +58,7 @@ export function allowed(req, tailnet = null) {
 // mode "web" (AS-10): only WebSearch and WebFetch, its own prompt and schema, and never the snapshot's data tools.
 export function claudeArgs(session, snapshot, { model, mode } = {}) {
   const web = mode === "web";
-  const args = ["-p", "--output-format", "stream-json", "--verbose", "--tools", web ? "WebSearch,WebFetch" : "", "--strict-mcp-config",
+  const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--tools", web ? "WebSearch,WebFetch" : "", "--strict-mcp-config",
     "--disable-slash-commands", "--setting-sources", "", "--system-prompt", web ? WEB_PROMPT : SYSTEM_PROMPT,
     "--json-schema", JSON.stringify(web ? WEB_SCHEMA : REPLY_SCHEMA)];
   if (web) args.push("--allowedTools", "WebSearch,WebFetch");
@@ -77,6 +78,58 @@ export function claudeEnv(env = process.env) {
   return rest;
 }
 
+// Web search may get the owner's earlier messages of the same conversation (their own words only), so a
+// follow-up such as "do it" has its context.
+export function webEarlier(earlier) {
+  if (!Array.isArray(earlier)) return "";
+  const lines = earlier.filter(item => typeof item === "string" && item.trim()).slice(-6)
+    .map(item => "- " + item.trim().slice(0, 1000).replace(/\s+/g, " "));
+  return lines.length ? "Earlier messages from the owner in this conversation, for context:\n" + lines.join("\n") : "";
+}
+
+// The reply's "message" so far, from the partial JSON of the StructuredOutput tool call as Claude writes it: the
+// text of the "message" string up to where it has arrived (an unfinished escape waits for the next piece).
+export function partialMessage(json) {
+  const start = /^\s*\{\s*"message"\s*:\s*"/.exec(json) ?? /[{,]\s*"message"\s*:\s*"/.exec(json);
+  if (!start) return "";
+  let out = "";
+  for (let i = start.index + start[0].length; i < json.length; i++) {
+    const char = json[i];
+    if (char === '"') break;
+    if (char !== "\\") { out += char; continue; }
+    const next = json[i + 1];
+    if (next === undefined) break;
+    if (next === "u") {
+      const hex = json.slice(i + 2, i + 6);
+      if (!/^[0-9a-f]{4}$/i.test(hex)) break;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 5;
+    } else {
+      out += { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f" }[next] ?? next;
+      i++;
+    }
+  }
+  return out;
+}
+
+// Turns stream events into pieces of the reply text: emit("text", { text }) for new text, ("text-reset") when
+// Claude starts the structured reply again (after a refused attempt).
+export function replyStreamer(emit) {
+  let json = null, sent = 0;
+  return event => {
+    if (event.type !== "stream_event") return;
+    const { type, content_block: block, delta } = event.event ?? {};
+    if (type === "content_block_start") {
+      json = block?.type === "tool_use" && block.name === "StructuredOutput" ? "" : null;
+      if (json === "" && sent) { sent = 0; emit("text-reset", {}); }
+    } else if (type === "content_block_delta" && json !== null && delta?.type === "input_json_delta") {
+      json += delta.partial_json ?? "";
+      const text = partialMessage(json);
+      if (text.length > sent) { emit("text", { text: text.slice(sent) }); sent = text.length; }
+    } else if (type === "content_block_stop") json = null;
+  };
+}
+
 export function parseReply(reply) {
   if (typeof reply === "string") reply = JSON.parse(reply);
   if (reply.is_error) throw Error(String(reply.result || "Claude could not reply.").slice(0, 400));
@@ -88,6 +141,8 @@ export function parseReply(reply) {
     message: typeof out?.message === "string" ? out.message : "",
     actions: Array.isArray(out?.actions) ? out.actions : [],
     ...(Array.isArray(out?.datasets) && { datasets: out.datasets }),
+    // A list copied from a page (web search only); the page checks it in src/web-table.js.
+    ...(out?.table && typeof out.table === "object" && !Array.isArray(out.table) && { table: out.table }),
     session: typeof reply.session_id === "string" ? reply.session_id : null,
   };
 }
@@ -115,7 +170,7 @@ function signedIn(command) {
   }));
 }
 
-export function bridgeHandlers({ command = "claude", timeout = 240000, root, workDir = root ? join(root, "work") : WORK_DIR, downloadOptions = {}, tailnet = null } = {}) {
+export function bridgeHandlers({ command = "claude", timeout = 360000, root, workDir = root ? join(root, "work") : WORK_DIR, downloadOptions = {}, tailnet = null } = {}) {
   let version = null, busy = false;
   // One private folder per server, made on first use, for the workspace snapshot and place lookups.
   let dir = root ?? null;
@@ -186,7 +241,7 @@ export function bridgeHandlers({ command = "claude", timeout = 240000, root, wor
       const session = typeof body.session === "string" && SESSION.test(body.session) ? body.session : null;
       const web = body.mode === "web";
       // Web search never carries the workspace brief, whatever the page sends.
-      const context = !web && typeof body.context === "string" ? body.context.trim() : "";
+      const context = !web && typeof body.context === "string" ? body.context.trim() : webEarlier(body.earlier);
       const prompt = context ? `${context}
 
 ---
@@ -203,6 +258,7 @@ User: ${message}` : message;
         if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       };
+      const stream = replyStreamer(emit);
       const finish = (event, data, code = 502) => {
         if (done) return;
         done = true;
@@ -219,6 +275,7 @@ User: ${message}` : message;
         let event;
         try { event = JSON.parse(text); } catch { return; }
         if (event.type === "result") result = event;
+        stream(event);
         for (const status of toolStatus(event)) emit("status", { text: status });
       };
       child.stdout.on("data", chunk => {

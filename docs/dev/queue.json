@@ -138,6 +138,30 @@
         "npm run agent:verify -- full passes",
         "Done 2026-12-20: folder model in src/workspace.js, folder rows and menus in src/layer-panel.js, tests/folders.test.js and tests/browser/folders.spec.js"
       ]
+    },
+    {
+      "id": "AS-11",
+      "status": "done",
+      "title": "A page link becomes a map: KML files, copied place lists and batch OpenStreetMap lookups",
+      "dependsOn": [
+        "UI-05"
+      ],
+      "read": [
+        "src/kml.js",
+        "src/xml.js",
+        "src/web-table.js",
+        "src/assistant.js",
+        "src/assistant-prompt.js",
+        "tools/safe-download.mjs",
+        "tools/assistant-data.mjs",
+        "tools/maptory-data-mcp.mjs"
+      ],
+      "browser": [],
+      "acceptance": [
+        "KML files and KML links load as sources with exact coordinates",
+        "With no map file, web search copies the page list into a table without coordinates, and the assistant finds locations in OpenStreetMap in batches",
+        "Done 2026-12-20: tests/kml.test.js, tests/web-table.test.js, geocode_rows and download tests; checked live on the worthajourney.com doner ranking"
+      ]
     }
   ]
 }

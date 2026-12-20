@@ -326,6 +326,13 @@ test("a file attached to the panel is repaired before import, previewed in Studi
 
   await row.getByRole("button", { name: "Review the change" }).click();
   await expect(row).toContainText("The fix could not be opened: This file is already in the workspace.");
+  await page.locator("#undo-studio").click();
+  await expect(page.locator("#count")).toHaveText("1,791 / 1,791");
+  // The same fix can also go straight on the map with one click, and Undo takes it off.
+  await row.getByRole("button", { name: "Add to map" }).click();
+  await expect(row.locator(".state")).toHaveText("On the map · 2 places");
+  await expect(page.locator("#count")).toHaveText("1,793 / 1,793");
+  await expect(page.locator("#assistant-attachment")).toBeHidden();
   await page.locator("#assistant-input").fill("Thanks");
   await page.keyboard.press("Enter");
   await expect(page.locator("#assistant-attachment")).toBeHidden();
@@ -496,7 +503,7 @@ test("column rules repair every row of a large attached table, with their reach 
   await expect(repairs.locator(":scope > ul:not(.repair-rules) > li").last()).toHaveText("… and 401 more fixes (the fixed CSV has them all)");
 });
 
-test("web search lists datasets without the workspace, and Add downloads one into Studio with its source", async ({ page }) => {
+test("web search lists datasets without the workspace, and one click on Add to map downloads one onto the map with its source", async ({ page }) => {
   const snapshots = await mockSnapshot(page);
   const chats = [], downloads = [];
   await page.route("**/__maptory/claude/status", route => route.fulfill({ json: { ok: true, version: "test" } }));
@@ -530,13 +537,10 @@ test("web search lists datasets without the workspace, and Add downloads one int
   expect(snapshots).toEqual([]);
   expect(downloads).toEqual([]);
 
-  await cards.first().getByRole("button", { name: "Add" }).click();
-  await expect(cards.first().locator(".state")).toHaveText("Downloaded · 2 / 2 rows on the map · attached to the assistant");
+  await cards.first().getByRole("button", { name: "Add to map" }).click();
+  await expect(cards.first().locator(".state")).toHaveText("On the map · 2 places");
   expect(downloads).toEqual([{ url: "https://data.example.org/parks.csv" }]);
-  await expect(page.locator("#assistant-attachment")).toContainText("parks.csv · 2 rows · 2 on the map");
-  await cards.first().getByRole("button", { name: "Review the change" }).click();
-  await expect(page.locator(".record-source").filter({ hasText: "Parks in İzmir" })).toContainText("2 on the map");
-  await page.locator("#apply-studio").click();
+  await expect(page.locator("#notice")).toContainText("Added Parks in İzmir · 2 records on the map.");
   await openSource(page, "Parks in İzmir");
   await expect(page.locator(".source-credit")).toHaveText("Source · İzmir Metropolitan Municipality · CC BY 4.0");
   await expect(page.locator(".source-credit")).toHaveAttribute("href", "https://data.example.org/dataset/parks");
@@ -565,4 +569,62 @@ test("a running reply can be stopped, and closing the panel says the reply stopp
   await page.locator("#assistant-close").click();
   await page.locator("#assistant-open").click();
   await expect(panel.locator(".assistant-msg.stopped")).toHaveCount(2);
+});
+
+test("a link goes to web search, the map assistant hands web requests on, and web search gets the owner's earlier words only", async ({ page }) => {
+  const table = { title: "Best döner", page: "https://example.org/top", license: "", columns: ["rank", "name", "city"], rows: [["1", "Kebabi", "Karlsruhe"]] };
+  const requests = await mockBridge(page, { replies: [
+    { message: "There are 4 systems.", actions: [], session: SESSION },
+    { message: "I need the web for that; passing it to web search.", actions: [{ type: "web" }], session: SESSION },
+    { message: "I copied the list.", datasets: [], table, session: "web-1" },
+    { message: "I could not find Kebabi.", actions: [], session: SESSION },
+    { message: "Done.", datasets: [], session: "web-1" },
+  ] });
+  await page.goto("/");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
+  await page.locator("#assistant-open").click();
+  const replies = page.locator("#assistant .assistant-msg.claude");
+  await page.locator("#assistant-input").fill("How many systems are there?");
+  await page.keyboard.press("Enter");
+  await expect(replies).toHaveCount(1);
+  await page.locator("#assistant-input").fill("Make a map of the best döner places");
+  await page.keyboard.press("Enter");
+  // The copied list is attached and the map assistant is asked for its locations without a click.
+  await expect(replies).toHaveCount(4);
+  await expect(replies.nth(2)).toContainText("Answered with web search");
+  await expect(replies.nth(2)).toContainText("Copied from the page · License: not stated · 1 row");
+  expect(requests[2].body).toMatchObject({ mode: "web", message: "Make a map of the best döner places", earlier: ["How many systems are there?"] });
+  expect(requests[2].body.context, "the workspace brief never goes to web search").toBeUndefined();
+  expect(requests[3].body.mode).toBeUndefined();
+  expect(requests[3].body.message).toBe("Find the locations of every place in the attached list in OpenStreetMap.");
+  expect(requests[3].body.context).toContain("Attached file");
+  expect(requests[3].body.context, "the map assistant sees what web search found").toContain("Web search: I copied the list.");
+
+  await page.locator("#assistant-input").fill("https://example.org/top and the rest");
+  await page.keyboard.press("Enter");
+  await expect(replies).toHaveCount(5);
+  expect(requests[4].body).toMatchObject({ mode: "web", session: "web-1", message: "https://example.org/top and the rest", earlier: ["Find the locations of every place in the attached list in OpenStreetMap."] });
+  expect(requests).toHaveLength(5);
+});
+
+test("a streamed reply grows in place and is replaced by the finished reply", async ({ page }) => {
+  await mockSnapshot(page);
+  await page.route("**/__maptory/claude/status", route => route.fulfill({ json: { ok: true, version: "test" } }));
+  let release;
+  const held = new Promise(ok => { release = ok; });
+  await page.route("**/__maptory/claude/chat", async route => {
+    await held;
+    const events = [["status", { text: "Reading the data…" }], ["text", { text: "There are " }], ["text", { text: "4 systems." }],
+      ["reply", { message: "There are 4 systems.", actions: [], session: SESSION }]];
+    await route.fulfill({ headers: { "Content-Type": "text/event-stream" }, body: events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("") });
+  });
+  await page.goto("/");
+  await expect(page.locator("#workspace-name")).toHaveText("Sample rail systems");
+  await page.locator("#assistant-open").click();
+  await page.locator("#assistant-input").fill("How many systems?");
+  await page.keyboard.press("Enter");
+  release();
+  const replies = page.locator("#assistant .assistant-msg.claude");
+  await expect(replies).toHaveText(["There are 4 systems."]);
+  await expect(page.locator("#assistant .assistant-msg.streaming")).toHaveCount(0);
 });

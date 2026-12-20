@@ -1,7 +1,7 @@
 // AS-10: downloads a dataset file the owner chose from the assistant's web search. The URL came from a web page, so
 // it is untrusted: only http(s), only public addresses (checked on every DNS answer the connection actually uses, so
 // a name cannot later resolve to this computer or the local network), at most 3 redirects, each checked again, a
-// size cap and a timeout. Only CSV, JSON and GeoJSON are accepted; the page parses and validates the text.
+// size cap and a timeout. Only CSV, JSON, GeoJSON and KML are accepted; the page parses and validates the text.
 import http from "node:http";
 import https from "node:https";
 import { lookup as dnsLookup } from "node:dns";
@@ -24,13 +24,14 @@ export function publicAddress(address) {
   return !PRIVATE.check(address, family === 6 ? "ipv6" : "ipv4");
 }
 
-const FORMATS = { csv: /\.(csv|tsv)$/i, geojson: /\.geojson$/i, json: /\.json$/i };
-const REFUSED = /\.(zip|shp|kml|kmz|gpkg|xlsx?|gz|7z|rar|pdf)$/i;
+const FORMATS = { csv: /\.(csv|tsv)$/i, geojson: /\.geojson$/i, json: /\.json$/i, kml: /\.kml$/i };
+const REFUSED = /\.(zip|shp|kmz|gpkg|xlsx?|gz|7z|rar|pdf)$/i;
 
 export function fileName(url, type = "") {
   const name = decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "data").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 80) || "data";
   if (Object.values(FORMATS).some(pattern => pattern.test(name))) return name;
   if (/csv/i.test(type)) return name + ".csv";
+  if (/kml/i.test(type)) return name + ".kml";
   if (/geo\+json/i.test(type)) return name + ".geojson";
   if (/json/i.test(type)) return name + ".json";
   return null;
@@ -46,7 +47,7 @@ export function download(url, { maxBytes = MAX_DOWNLOAD, timeout = 30000, redire
     try { target = new URL(url); } catch { return fail("Invalid address."); }
     if (!["http:", "https:"].includes(target.protocol)) return fail("Only http and https addresses can be downloaded.");
     if (target.username || target.password) return fail("Addresses that contain a user name are not downloaded.");
-    if (REFUSED.test(target.pathname)) return fail("This file type is not supported; CSV, JSON or GeoJSON is required.");
+    if (REFUSED.test(target.pathname)) return fail("This file type is not supported; CSV, JSON, GeoJSON or KML is required.");
     // Every address the connection uses passes the check, including literal IPs (which skip DNS).
     const lookup = (host, options, done) => dnsLookup(host, { ...options, all: true }, (error, addresses) => {
       if (error) return done(error);
@@ -58,7 +59,7 @@ export function download(url, { maxBytes = MAX_DOWNLOAD, timeout = 30000, redire
     if (isIP(target.hostname.replace(/^\[|\]$/g, "")) && !isAllowed(target.hostname.replace(/^\[|\]$/g, "")))
       return fail("Downloads from the local network or this computer are not allowed.");
     const client = target.protocol === "https:" ? https : http;
-    const request = client.get(target, { lookup, timeout, headers: { "User-Agent": "maptory-local-assistant/1.0", Accept: "text/csv, application/json, application/geo+json, text/plain;q=0.5" } }, response => {
+    const request = client.get(target, { lookup, timeout, headers: { "User-Agent": "maptory-local-assistant/1.0", Accept: "text/csv, application/json, application/geo+json, application/vnd.google-earth.kml+xml, text/plain;q=0.5" } }, response => {
       const status = response.statusCode ?? 0;
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume();
@@ -68,7 +69,7 @@ export function download(url, { maxBytes = MAX_DOWNLOAD, timeout = 30000, redire
       if (status !== 200) { response.resume(); return fail(`The server returned ${status}.`); }
       const type = String(response.headers["content-type"] ?? "");
       const name = fileName(target.href, type);
-      if (!name) { response.resume(); return fail("This file type is not supported; CSV, JSON or GeoJSON is required."); }
+      if (!name) { response.resume(); return fail("This file type is not supported; CSV, JSON, GeoJSON or KML is required."); }
       if (Number(response.headers["content-length"]) > maxBytes) { response.destroy(); return fail("The file is over the 50 MB limit."); }
       const chunks = [];
       let size = 0;
@@ -80,7 +81,10 @@ export function download(url, { maxBytes = MAX_DOWNLOAD, timeout = 30000, redire
       response.on("end", () => {
         if (size > maxBytes) return;
         const text = Buffer.concat(chunks).toString("utf8");
-        if (/^\s*</.test(text)) return fail("The address returned a web page, not a data file.");
+        // KML is XML; any other markup is a web page (a login, an error or the dataset's page), not the file.
+        const kml = name.endsWith(".kml") && /^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*<(\w+:)?kml[\s>]/.test(text);
+        if (/^\s*</.test(text) && !kml) return fail("The address returned a web page, not a data file.");
+        if (name.endsWith(".kml") && !kml) return fail("The address did not return a KML file.");
         resolve({ name, text, url: target.href, size, type });
       });
       response.on("error", () => fail("The download was cut off."));

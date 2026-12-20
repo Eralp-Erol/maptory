@@ -48,6 +48,15 @@ Done on 2026-12-20; reviewed by the maintainer's go-ahead to finish and push.
 - Layers panel: a folder row (grip, chevron, name, source count, one eye for all, ⋯ menu: Zoom to, Collapse, Move up/down, Rename, Ungroup). A source's menu has Move to <folder>, New folder… and Take out of <folder>; Move up/down stay inside its folder. Changes have Undo; collapsing is saved but has none.
 - Tests: `tests/folders.test.js`, `tests/browser/folders.spec.js`.
 
+## Done: AS-11, a page link becomes a map
+
+Done on 2026-12-20, after the owner had to argue with the assistant over a ranking page with a KML map pack.
+- KML loads like any file (Add data, the assistant's attach and Add): `src/xml.js` (small XML reader, no entity expansion), `src/kml.js` (placemarks with name, plain-text description, folders, ExtendedData; points, lines, polygons, MultiGeometry, gx:Track; placemarks without a location kept in `metadata.unmappedPlacemarks`). Downloads accept `.kml` and the KML content type, never an HTML page (`tools/safe-download.mjs`). KMZ is not read yet.
+- Web search looks for a page's map file first (KML, GeoJSON, Google My Maps KML) and never tells the owner to convert one. With no file, it copies the page's list into `table` (text columns, no coordinates; `src/web-table.js`); Add attaches it, and "Find the locations" asks the assistant, which looks rows up with `geocode_rows` (50 per call, 100 per message, same row-word check). A reply may take up to 6 minutes.
+- No mode switching needed: a message with a link goes to web search; the map assistant returns {"type": "web"} for web requests and the page passes the owner's message on. Web search gets the owner's earlier messages it has not seen (owner text only), so "do it" works as a follow-up; the map assistant gets web replies it missed as context.
+- One click: dataset cards and repairs of attached files have "Add to map" (`addToMap` in `main.js`: addSources + Undo, Studio review stays a click away). A copied list is attached and located automatically (`then` queue in `assistant.js`).
+- Replies stream: the bridge runs claude with `--include-partial-messages` and sends the StructuredOutput "message" as `text` events (`replyStreamer`, `partialMessage`); the panel grows a bubble the finished reply replaces.
+
 ## Active
 
 No active task. Candidates are under Later.

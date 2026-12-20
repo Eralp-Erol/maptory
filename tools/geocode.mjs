@@ -72,7 +72,7 @@ export function createGeocoder({ dir, url = process.env.MAPTORY_GEOCODER_URL || 
 }
 
 // The candidates logged during one message, deduplicated; read by the bridge after Claude answers.
-export function loggedCandidates(dir, limit = 300) {
+export function loggedCandidates(dir, limit = 600) {
   const file = join(dir, LOG_FILE);
   if (!existsSync(file)) return [];
   const seen = new Map();

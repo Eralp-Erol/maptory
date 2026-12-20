@@ -274,6 +274,9 @@ button.primary:hover { background: color-mix(in srgb, rgb(var(--accent)) 64%, bl
   text-underline-offset: 3px;
 }
 .link-button:hover { background: none; color: rgb(var(--ink)); }
+/* "Add to map" in the assistant: the one filled action in a card. */
+.link-button.primary { padding: 6px 12px; border-radius: 999px; text-decoration: none; color: rgb(255 255 255); }
+.link-button.primary:hover { color: rgb(255 255 255); }
 #empty-workspace #empty-open { margin-top: 14px; }
 #open-confirm {
   width: min(26rem, calc(100% - 24px));
@@ -400,6 +403,10 @@ button.primary:hover { background: color-mix(in srgb, rgb(var(--accent)) 64%, bl
 .assistant-msg p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-msg.user { justify-self: end; background: rgb(var(--accent) / .14); }
 .assistant-msg.claude { justify-self: start; background: rgb(var(--surface-2)); }
+/* A reply that is still being written ends in a soft caret. */
+.assistant-msg.streaming p::after { content: ""; display: inline-block; width: 0.5em; height: 1em; margin-left: 2px; vertical-align: -0.15em; background: rgb(var(--ink-muted)); animation: caret 1s steps(2) infinite; }
+@keyframes caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .assistant-msg.streaming p::after { animation: none; } }
 .assistant-msg.error { justify-self: stretch; max-width: none; color: rgb(var(--danger)); background: rgb(var(--danger) / .08); }
 .assistant-action { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 8px; font-size: 12px; color: rgb(var(--ink-muted)); }
 .assistant-action.rejected { color: rgb(var(--danger)); }

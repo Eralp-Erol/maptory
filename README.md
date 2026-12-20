@@ -2,7 +2,7 @@
 
 **Open your own geographic data, explore it on a map, and keep it on your computer.**
 
-maptory is a small, local-first map workspace that runs in the browser. Drop in CSV, JSON or GeoJSON files, or a self-contained `.maptory.json` package. You can then:
+maptory is a small, local-first map workspace that runs in the browser. Drop in CSV, JSON, GeoJSON or KML files, or a self-contained `.maptory.json` package. You can then:
 
 - search and filter records, and read their details and linked records;
 - combine several sources as layers and style them;
@@ -64,7 +64,8 @@ When you run `npm run dev`, an **Assistant** button appears in the dock. It lets
 - have it change the view;
 - get proposals for layer changes;
 - have it check and repair a table before importing it;
-- search the web for open datasets to add.
+- search the web for open datasets to add, or turn a page into a map: paste a link and it finds the page's map file (KML, GeoJSON, CSV), or, when there is none, copies the page's list of places and finds each one in OpenStreetMap by itself. One click on **Add to map** puts it on the map as a new source; Undo takes it off.
+- reply as it writes, word by word, like a chat.
 
 **It uses your own Claude Code installation and your own Claude account.** maptory has no API key, no server and no account of its own. To use the assistant:
 
@@ -84,9 +85,9 @@ The assistant exists only on the development server. `npm run build` produces a 
 
 - **No built-in tools.** Claude has no shell, no file access and no web access in workspace mode. It gets no user settings, hooks or other MCP servers, and it works in an empty folder.
 - **Read-only data tools.** It only gets query tools over a snapshot of the workspace (`tools/maptory-data-mcp.mjs`).
-- **Location lookups are tied to one row.** The place lookup is the only tool that reaches the internet. It accepts only a row that has no location yet, and only words from that row's own cells. A planted instruction therefore cannot send other rows, notes or the workspace summary out (`checkGeocode` in `tools/assistant-data.mjs`).
+- **Location lookups are tied to one row.** The place lookup is the only tool that reaches the internet. It accepts only a row that has no location yet, and only words from that row's own cells, also when it looks up to 50 rows in one call (`geocode_rows`), at most 100 per message. A planted instruction therefore cannot send other rows, notes or the workspace summary out (`checkGeocode` in `tools/assistant-data.mjs`).
 - **Nothing applies itself.** Every reply is checked against the workspace before it is shown. Data changes (mappings, repairs, layer proposals, estimated locations) open in Studio as a diff and apply only when you press **Apply**. View changes can be undone with one click. Estimated coordinates are taken only from places OpenStreetMap actually returned, and are marked as estimates.
-- **Web search is separate.** It runs as a separate session that never sees the workspace. Files are downloaded only when you press **Add**, only from public http(s) addresses (never this computer or the local network), up to 50 MB, and only as CSV, JSON or GeoJSON.
+- **Web search is separate.** It runs as a separate session that never sees the workspace. Files are downloaded only when you press **Add**, only from public http(s) addresses (never this computer or the local network), up to 50 MB, and only as CSV, JSON, GeoJSON or KML. You don't have to switch modes: a message with a link goes to web search, and when you ask the map assistant for something on the web it passes your message on. It is one conversation: web search gets your own earlier messages for context (never the workspace or the map assistant's replies), and the map assistant sees what web search found. A list it copies from a page arrives as text only: coordinates are never taken from Claude, so a copied table starts without locations, and each place gets one from OpenStreetMap, marked as an estimate, or stays without one. Check a copied list against the page; Claude copies it through a summarising reader.
 - **The bridge only answers this computer.** It accepts requests only from loopback addresses, with the page's own origin and a custom header. The one exception is opt-in: `npm run serve:tailnet`, below.
 
 Replies are shown as plain text. Claude is also told to treat file contents as data and to point out text that tries to give it instructions. Prompt injection cannot be ruled out completely, though, so review proposals before applying them. See [SECURITY.md](SECURITY.md) for the full model.

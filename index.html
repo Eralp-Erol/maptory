@@ -76,8 +76,8 @@
             <h2 id="add-data-heading">Add data</h2>
             <label class="file-drop" for="studio-file">
               <span class="file-drop-title">Choose files or drop them on the map</span>
-              <span class="file-drop-hint">CSV, JSON or GeoJSON · several at once</span>
-              <input id="studio-file" class="sr" type="file" multiple accept=".csv,.json,.geojson">
+              <span class="file-drop-hint">CSV, JSON, GeoJSON or KML · several at once</span>
+              <input id="studio-file" class="sr" type="file" multiple accept=".csv,.json,.geojson,.kml">
             </label>
             <label id="saved-lists-target" hidden>How to add saved places
               <select id="saved-lists-mode"></select>
@@ -161,7 +161,7 @@
             <button type="button" class="shell-icon-button" id="assistant-detach" aria-label="Remove the attached file">×</button>
           </div>
           <form id="assistant-form">
-            <input type="file" id="assistant-file" accept=".csv,.json,.geojson,text/csv,application/json" hidden>
+            <input type="file" id="assistant-file" accept=".csv,.json,.geojson,.kml,text/csv,application/json" hidden>
             <label class="sr" for="assistant-input">Message to the assistant</label>
             <textarea id="assistant-input" rows="2" placeholder="Ask something about the map…" maxlength="4000"></textarea>
             <div class="assistant-tools">

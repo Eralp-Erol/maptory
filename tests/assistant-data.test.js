@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { workspace } from "../src/workspace.js";
 import { select } from "../src/query.js";
-import { checkGeocode, fieldValues, findRecords, getRecord, listSources, unmappedRows } from "../tools/assistant-data.mjs";
+import { checkGeocode, fieldValues, findRecords, geocodeRows, getRecord, listSources, unmappedRows } from "../tools/assistant-data.mjs";
 import { readSource } from "../src/table-import.js";
 
 const metro = JSON.parse(readFileSync(new URL("./fixtures/sample-rail.maptory.json", import.meta.url), "utf8"));
@@ -80,7 +80,7 @@ test("the MCP server answers initialize, tools/list and tools/call over stdio fr
     assert.equal(init.result.protocolVersion, "2025-06-18");
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const list = await call("tools/list", {});
-    assert.deepEqual(list.result.tools.map(tool => tool.name), ["list_sources", "find_records", "field_values", "get_record", "unmapped_rows", "column_profile", "table_rows", "geocode"]);
+    assert.deepEqual(list.result.tools.map(tool => tool.name), ["list_sources", "find_records", "field_values", "get_record", "unmapped_rows", "column_profile", "table_rows", "geocode", "geocode_rows"]);
     const found = await call("tools/call", { name: "find_records", arguments: { sourceId: source.id, filters: { cities: ["Ankara"] }, limit: 1 } });
     assert.equal(JSON.parse(found.result.content[0].text).total, 163);
     const bad = await call("tools/call", { name: "get_record", arguments: { sourceId: source.id, key: "missing" } });
@@ -132,4 +132,32 @@ test("geocode only takes rows without a location and words from that row, so pla
   const mapped = Object.keys(table.sources[0].dataset.records.rows).find(key => ![planted, secret].includes(key));
   assert.throws(() => checkGeocode(table, { sourceId: id, row: mapped, query: "Yıldız Parkı" }), /without a location/);
   assert.throws(() => checkGeocode(project, { sourceId: source.id, row: "1", query: "Ankara" }), /imported table/);
+});
+
+test("geocode_rows looks many rows up in one call, checking each row like a single lookup", async () => {
+  const csv = "Name,District,Note,lat,lon\nBelgrad Ormanı,Sarıyer,,,\nSecret House,Kadıköy,door code 4711,,\nYıldız Parkı,Beşiktaş,,41.0486,29.0122\n";
+  const table = workspace([readSource("parks.csv", csv)]);
+  const id = table.sources[0].id;
+  const [forest, secret] = unmappedRows(table, { sourceId: id }).rows.map(row => row.key);
+  const asked = [];
+  const geocode = async ({ query, countryCodes, limit }) => {
+    asked.push([query, countryCodes, limit]);
+    if (asked.length > 2) throw Error("Lookup limit reached (2 per message). Leave the remaining rows without a location.");
+    return { query, candidates: [{ candidate: "way/1", lat: 41.1, lon: 29 }] };
+  };
+  const result = await geocodeRows(table, { sourceId: id, countryCodes: "tr", rows: [
+    { row: forest, query: "Belgrad Ormanı, Sarıyer" },
+    { row: secret, query: "Secret House, Istanbul" },
+    { row: secret, query: "Secret House, Kadıköy" },
+    { row: forest, query: "Belgrad Ormanı" },
+    { row: forest, query: "Belgrad" },
+  ] }, geocode);
+  assert.deepEqual(result.results[0], { row: forest, query: "Belgrad Ormanı, Sarıyer", candidates: [{ candidate: "way/1", lat: 41.1, lon: 29 }] });
+  assert.match(result.results[1].error, /own cells/, "a refused row does not stop the others");
+  assert.equal(result.results[2].candidates.length, 1);
+  assert.match(result.results[3].error, /Lookup limit/);
+  assert.equal(result.rowsLeft, 1, "the batch stops at the lookup limit");
+  assert.deepEqual(asked.map(([query, codes, limit]) => [codes, limit]), [["tr", 3], ["tr", 3], ["tr", 3]]);
+  await assert.rejects(geocodeRows(table, { sourceId: id, rows: [] }, geocode), /1-50 rows/);
+  await assert.rejects(geocodeRows(table, { sourceId: id, rows: Array(51).fill({ row: forest, query: "x" }) }, geocode), /1-50 rows/);
 });

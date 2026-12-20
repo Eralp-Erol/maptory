@@ -224,6 +224,26 @@ export function checkGeocode(project, { sourceId, row, query }) {
   if (extra.length) throw Error(`The query may only use words from row ${row}'s own cells; not found there: ${extra.slice(0, 5).join(", ")}. Narrow the area with countryCodes instead of adding a city or country name.`);
 }
 
+// geocode for many rows in one call: each row is checked like a single lookup, and a refused or failed row is
+// reported without stopping the others. Lookups run one after another, spaced by the geocoder.
+export const MAX_BATCH = 50;
+export async function geocodeRows(project, { sourceId, rows, countryCodes, limit = 3 }, geocode) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > MAX_BATCH) throw Error(`rows must list 1-${MAX_BATCH} rows: [{ "row", "query" }].`);
+  const results = [];
+  for (const item of rows) {
+    const row = String(item?.row ?? "");
+    try {
+      checkGeocode(project, { sourceId, row, query: item?.query });
+      const found = await geocode({ query: item.query, countryCodes: item.countryCodes ?? countryCodes, limit });
+      results.push({ row, query: found.query, candidates: found.candidates });
+    } catch (error) {
+      results.push({ row, error: error.message });
+      if (/Lookup limit reached/.test(error.message)) break;
+    }
+  }
+  return { source: "OpenStreetMap Nominatim", results, rowsLeft: rows.length - results.length };
+}
+
 export function tableRows(project, { sourceId, limit = 30, offset = 0, columns }) {
   const source = sourceOf(project, sourceId);
   const { dataset } = source;

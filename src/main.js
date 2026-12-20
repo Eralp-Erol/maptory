@@ -416,6 +416,14 @@ assistant = initAssistant({
   reviewProposal: packet => editor.review(packet),
   reviewMapping: mapping => editor.reviewMapping(mapping),
   reviewRepair: repair => editor.reviewRepair(repair),
+  // The owner pressed "Add to map" on something the assistant found: one new source, undoable from the notice.
+  addToMap: dataset => {
+    if (project?.sources.some(source => source.dataset.id === dataset.id)) throw Error("This is already on the map.");
+    const next = addSources(project, [structuredClone(dataset)]);
+    setUndo(project);
+    commitProject(next);
+    return next.sources.at(-1).dataset.data.features.length;
+  },
 });
 function resetView() {
   explorers.clear();

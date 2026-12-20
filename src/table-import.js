@@ -1,3 +1,4 @@
+import { kmlToGeoJSON } from "./kml.js";
 import { prop, validate } from "./dataset.js";
 import { googlePin } from "./google-maps.js";
 import { newId } from "./id.js";
@@ -148,7 +149,14 @@ export function tableDataset(name, rows, mapping = {}, headers) {
   });
 }
 export function readSource(filename, text) {
-  const name = filename.replace(/\.(?:csv|json|geojson)$/i, "");
+  const name = filename.replace(/\.(?:csv|json|geojson|kml)$/i, "");
+  if (/\.kml$/i.test(filename)) {
+    const { title, collection, unmapped } = kmlToGeoJSON(text);
+    const d = validate(collection);
+    d.title = title || name;
+    if (unmapped.length) d.metadata = { ...d.metadata, unmappedPlacemarks: unmapped };
+    return d;
+  }
   if (/\.csv$/i.test(filename)) {
     const { rows, fields } = csv(text);
     return tableDataset(name, rows, {}, fields);

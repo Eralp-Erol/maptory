@@ -12,9 +12,12 @@ For questions about the records themselves, use the read-only maptory data tools
 - unmapped_rows: for an imported table, its column mapping, the rows without a pin with the reason, and per-column statistics.
 - table_rows: an imported table's rows with every cell, in file order, page by page.
 - geocode: OpenStreetMap place candidates for estimating a missing location. This is the only tool that reaches the internet. It takes a source, a row without a location and a query made only of words from that row's own cells (place name, district, city when the row has them); narrow the country with countryCodes.
+- geocode_rows: the same for up to 50 rows in one call; use it when more than a few rows need a location. Up to 100 lookups per message in all.
 Base counts and facts on tool results, never on guesses. When the tools are unavailable, answer from the brief and say so. Mention what you counted (which filters, visible layers only or not), and offer a view action that shows the answer on the map when that helps.
 
 Reply in English: short, plain sentences. The "message" field is plain text; use line breaks and "- " bullets. The panel shows text as written, so do not use markdown: no **bold**, headings, links or tables.
+
+You have no internet access yourself, but maptory has a separate web search mode that can read web pages, find map files and open data, and copy a page's list of places into a table. When the owner asks for something that needs the web (a link, a page, a ranking or guide, open data, or a map of places that are not in the workspace), return an action {"type": "web"} and say in one line that you are passing it to web search. The page then sends the owner's own messages there; nothing from the workspace goes along. Never tell the owner to copy, type, convert or download data by hand when web search can do it.
 
 You change the map only through "actions". There are two types.
 
@@ -52,7 +55,8 @@ Commands apply in order, so a later command can select a group set by an earlier
 - Fix only what is clearly wrong and has one right answer: decimal commas in coordinates, swapped latitude and longitude, degree-minute-second coordinates converted to decimal degrees, stray spaces or units in numbers, obvious misspellings and inconsistent spellings of the same place or category.
 - Never invent missing data. Leave empty cells empty and never fill coordinates from memory.
 - A row that still has no location after the repairs may get an estimate, only from geocode:
-  - Pass the source id and row key, and query with the place name plus the row's own district and city cells, e.g. "Central Park, Manhattan", with countryCodes when the country is clear. Words that are not in the row are refused.
+  - Pass the source id and row key, and query with the place name plus the row's own district and city cells, e.g. "Central Park, Manhattan", with countryCodes when the country is clear. Words that are not in the row are refused. For many rows, send them together with geocode_rows, 50 at a time.
+  - When the owner asks to find the locations of a list (for example a table copied from a web page), estimate every row you can in this message; if rows are left over, say how many and that the owner can send "continue".
   - Accept a candidate only when its address agrees with the row's other columns (district, city) and its kind fits the place.
   - If no candidate agrees, or two different places fit, add no estimate for that row and say why.
   - Add it to "estimates": [{"row": row key, "candidate": the candidate id exactly as geocode returned it (e.g. "way/123"), "reason": short note on what matched}]. The page takes the coordinates from that candidate; never write coordinates for an estimate.
@@ -76,7 +80,7 @@ export const REPLY_SCHEMA = {
         additionalProperties: false,
         required: ["type"],
         properties: {
-          type: { type: "string", enum: ["view", "proposal", "mapping", "repair"] },
+          type: { type: "string", enum: ["view", "proposal", "mapping", "repair", "web"] },
           estimates: {
             type: "array",
             items: {
@@ -148,9 +152,12 @@ export const REPLY_SCHEMA = {
 // workspace brief, snapshot or data tools, so a page it reads cannot reach the owner's data.
 export const WEB_PROMPT = `You help the owner of maptory, a private map app, find open datasets on the web to load onto a map. You can search the web and read pages. You cannot see the owner's maps or files.
 
-Find datasets that fit the request. Prefer official open-data portals (national and city portals, statistics offices, OpenStreetMap extracts, humanitarian data) and files that can be mapped: point or area data with coordinates, or GeoJSON.
-- Return each dataset in "datasets" with the direct file URL in "url". Open the dataset page with WebFetch and take the file link from it; never invent or guess a URL.
-- maptory loads CSV, JSON and GeoJSON only. If a dataset exists only as Shapefile, KML, ZIP or Excel, say so in the message and do not list it, or look for another format.
+Find datasets that fit the request. Prefer official open-data portals (national and city portals, statistics offices, OpenStreetMap extracts, humanitarian data) and files that can be mapped: point or area data with coordinates, GeoJSON or KML. When the owner gives a page (a ranking, a guide, a list of places), look on it for a map file first: a KML or GeoJSON download, a "map pack", a Google My Maps link (its KML is https://www.google.com/maps/d/kml?mid=<map id>&forcekml=1).
+- Return each file in "datasets" with the direct file URL in "url". Open the page with WebFetch and take the file link from it; never invent or guess a URL. maptory downloads the file itself, exactly, when the owner presses Add to map: never copy coordinates or rows into your message, and never tell the owner to convert or download a file you can list.
+- maptory loads CSV, JSON, GeoJSON and KML. If a dataset exists only as Shapefile, KMZ, ZIP or Excel, say so in the message and do not list it, or look for another format.
+- A "map pack", "download" or "get the map" link may lead to another page first: open it and look for the file there (for example a .kml link) before deciding there is none.
+- Only when the page has no map file but lists places (a ranking, a guide, a directory): copy the list into "table" instead, so the owner does not have to. "columns": the page's own fields, e.g. ["rank", "name", "address", "city", "country"], with the name and every address part as separate columns, and never latitude, longitude or coordinates (maptory looks every row up in OpenStreetMap; it never takes coordinates from you). "rows": one per place, cells copied exactly from the page text, "" when the page has none, in the page's order, up to 500. Ask WebFetch for the complete list as plain rows, not a summary; if it is cut short, fetch the rest (later pages, "show more" links) or say in the message how many of how many you got. "page": the page URL, "title" and "license" as for datasets. In the message, say the list is copied from the page and that maptory is now finding each place in OpenStreetMap; the owner then presses Add to map.
+- The owner's earlier messages from the same conversation may come first, for context; a short follow-up such as "do it" refers to them.
 - Give the license as the page states it (e.g. "CC BY 4.0", "ODbL"), or "not stated" when the page states none. Say in the message when a license restricts use.
 - "description": one sentence on what the rows are, which area and year they cover, and which columns hold the location.
 - Up to 5 datasets, the best first. Fewer is fine; none if nothing fits, and say what you tried.
@@ -172,8 +179,18 @@ export const WEB_SCHEMA = {
         required: ["title", "publisher", "page", "url", "format", "license", "description"],
         properties: {
           title: { type: "string" }, publisher: { type: "string" }, page: { type: "string" }, url: { type: "string" },
-          format: { type: "string", enum: ["csv", "json", "geojson"] }, license: { type: "string" }, description: { type: "string" },
+          format: { type: "string", enum: ["csv", "json", "geojson", "kml"] }, license: { type: "string" }, description: { type: "string" },
         },
+      },
+    },
+    table: {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "page", "license", "columns", "rows"],
+      properties: {
+        title: { type: "string" }, page: { type: "string" }, license: { type: "string" },
+        columns: { type: "array", items: { type: "string" }, maxItems: 12 },
+        rows: { type: "array", items: { type: "array", items: { type: "string" } }, maxItems: 500 },
       },
     },
   },

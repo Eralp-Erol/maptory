@@ -6,14 +6,15 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
-import { TOOLS, checkGeocode } from "./assistant-data.mjs";
+import { MAX_BATCH, TOOLS, checkGeocode, geocodeRows } from "./assistant-data.mjs";
 import { createGeocoder } from "./geocode.mjs";
 
 const snapshotPath = process.argv[2];
-const geocode = createGeocoder({ dir: dirname(snapshotPath) });
+// Up to 100 lookups per message (one Claude run): enough for a list of 100 places, at one request per second.
+const geocode = createGeocoder({ dir: dirname(snapshotPath), max: 100 });
 const GEOCODE = {
   name: "geocode",
-  description: "Look a place up in OpenStreetMap (Nominatim) to estimate a missing location. Returns up to 5 candidates with an id, name, kind, address and coordinates. Name the source and a row without a location; the query may only use words from that row's own cells, e.g. \"Central Park, Manhattan\". Narrow the area with countryCodes. Limited to 25 lookups per message.",
+  description: "Look a place up in OpenStreetMap (Nominatim) to estimate a missing location. Returns up to 5 candidates with an id, name, kind, address and coordinates. Name the source and a row without a location; the query may only use words from that row's own cells, e.g. \"Central Park, Manhattan\". Narrow the area with countryCodes. Limited to 100 lookups per message.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["sourceId", "row", "query"],
     properties: {
@@ -29,7 +30,26 @@ const GEOCODE = {
     return geocode({ query: args.query, countryCodes: args.countryCodes, limit: args.limit });
   },
 };
-const ALL = [...TOOLS, GEOCODE];
+const GEOCODE_ROWS = {
+  name: "geocode_rows",
+  description: `geocode for up to ${MAX_BATCH} rows in one call. Each item names a row without a location and a query made only of words from that row's own cells. Returns up to 3 candidates per row, or an error for that row. Shares the limit of 100 lookups per message.`,
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["sourceId", "rows"],
+    properties: {
+      sourceId: { type: "string" },
+      rows: {
+        type: "array", maxItems: MAX_BATCH,
+        items: {
+          type: "object", additionalProperties: false, required: ["row", "query"],
+          properties: { row: { type: "string" }, query: { type: "string" }, countryCodes: { type: "string" } },
+        },
+      },
+      countryCodes: { type: "string", description: "ISO 3166-1 alpha-2 codes for every row, e.g. \"de,tr\"" },
+    },
+  },
+  run: (project, args) => geocodeRows(project, args, geocode),
+};
+const ALL = [...TOOLS, GEOCODE, GEOCODE_ROWS];
 let cached = null, cachedAt = 0;
 function project() {
   const changed = statSync(snapshotPath).mtimeMs;
